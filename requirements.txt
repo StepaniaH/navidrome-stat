@@ -1,7 +1,7 @@
 # Runtime dependencies (direct). Transitive pins: requirements.lock
 fastapi==0.165.0
 uvicorn==0.54.0
-httpx==0.28.1
+httpx==0.29.0
 aiosqlite==0.22.1
 python-dotenv==1.2.4
 cryptography==50.0.2
