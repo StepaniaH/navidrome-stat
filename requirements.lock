@@ -11,9 +11,9 @@ cryptography==50.0.2
 fastapi==0.165.0
 h11==0.16.0
 httpcore==1.0.9
-httpx==0.28.1
+httpx==0.29.0
 idna==3.20
-opentelemetry-api==1.45.2
+opentelemetry-api==1.45.3
 pycparser==3.12
 pydantic==2.14.4
 pydantic_core==2.50.5
@@ -21,4 +21,4 @@ python-dotenv==1.2.4
 starlette==1.10.0
 typing-inspection==0.4.5
 typing_extensions==4.16.0
-uvicorn==0.54.0
+uvicorn==0.55.0
