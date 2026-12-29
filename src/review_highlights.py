@@ -3,7 +3,14 @@
 import aiosqlite
 
 from src.artist_credits import artist_query_source
+from src.schema import LEGACY_SOURCE_ID
 from src.sqlite import connect_db
+
+
+def _source_match_sql(source_id: str) -> tuple[str, list]:
+    if source_id == LEGACY_SOURCE_ID:
+        return "(source_id = ? OR source_id IS NULL)", [LEGACY_SOURCE_ID]
+    return "source_id = ?", [source_id]
 
 
 async def review_highlights(
@@ -20,43 +27,136 @@ async def review_highlights(
     async with connect_db(path) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            f"""WITH first_tracks AS (
-                SELECT COALESCE(source_id, 'legacy') AS source_id, track_id,
+            f"""WITH raw_tracks AS MATERIALIZED (
+                SELECT source_id, track_id,
                        MAX(id) AS representative_id,
-                       COUNT(*) AS count, SUM(listen_duration_sec) AS total_listen_sec
-                FROM play_history WHERE ({identity_pred}) AND played_at_epoch < ?
+                       COUNT(*) AS count,
+                       MIN(played_at_epoch) AS min_epoch
+                FROM play_history
+                WHERE ({identity_pred}) AND played_at_epoch < ?
                   AND track_id IS NOT NULL AND track_id != ''
-                GROUP BY COALESCE(source_id, 'legacy'), track_id
-                HAVING MIN(played_at_epoch) >= ?
-            ) SELECT f.source_id, f.track_id, f.count, f.total_listen_sec,
-                     p.title AS name, p.artist, p.album, p.album_id,
+                GROUP BY source_id, track_id
+            ), first_tracks AS (
+                SELECT COALESCE(source_id, ?) AS normalized_source_id,
+                       track_id,
+                       MAX(representative_id) AS representative_id,
+                       SUM(count) AS count
+                FROM raw_tracks
+                GROUP BY normalized_source_id, track_id
+                HAVING MIN(min_epoch) >= ?
+            ) SELECT f.normalized_source_id AS source_id,
+                     f.track_id,
+                     f.count,
+                     p.title AS name,
+                     p.artist,
+                     p.album,
+                     p.album_id,
                      COUNT(*) OVER () AS all_count
               FROM first_tracks f JOIN play_history p ON p.id = f.representative_id
-              ORDER BY f.count DESC, name, f.source_id, f.track_id LIMIT 10""",
-            [*identity_params, end, start],
+              ORDER BY f.count DESC, name, f.normalized_source_id, f.track_id LIMIT 10""",
+            [*identity_params, end, LEGACY_SOURCE_ID, start],
         ) as cursor:
             new_tracks = [dict(row) for row in await cursor.fetchall()]
+
+        for row in new_tracks:
+            src_sql, src_params = _source_match_sql(row["source_id"])
+            async with db.execute(
+                f"""SELECT SUM(listen_duration_sec)
+                    FROM play_history
+                    WHERE ({identity_pred})
+                      AND {src_sql}
+                      AND track_id = ?
+                      AND played_at_epoch >= ?
+                      AND played_at_epoch < ?""",
+                [*identity_params, *src_params, row["track_id"], start, end],
+            ) as cursor:
+                row["total_listen_sec"] = (await cursor.fetchone())[0]
+
         async with db.execute(
-            f"""WITH albums AS (
-                SELECT COALESCE(source_id, 'legacy') AS source_id,
-                       MAX(CASE WHEN played_at_epoch >= ? THEN id END) AS representative_id,
-                       SUM(CASE WHEN played_at_epoch >= ? THEN 1 ELSE 0 END) AS count,
-                       SUM(CASE WHEN played_at_epoch >= ? THEN listen_duration_sec END) AS total_listen_sec,
-                       MIN(CASE WHEN played_at_epoch >= ? THEN played_at_epoch END) AS first_return,
-                       MAX(CASE WHEN played_at_epoch < ? THEN played_at_epoch END) AS previous_play
-                FROM play_history WHERE ({identity_pred}) AND played_at_epoch < ?
-                  AND album IS NOT NULL AND album != ''
-                GROUP BY COALESCE(source_id, 'legacy'),
-                         CASE WHEN album_id IS NOT NULL AND album_id != '' THEN album_id
-                              ELSE album || char(31) || COALESCE(artist, '') END
-                HAVING first_return - previous_play >= 7776000
-            ) SELECT a.source_id, a.count, a.total_listen_sec, a.first_return, a.previous_play,
-                     p.album_id, p.album AS name, p.artist
-              FROM albums a JOIN play_history p ON p.id = a.representative_id
-              ORDER BY a.count DESC, name, a.source_id, p.album_id LIMIT 5""",
-            [start, start, start, start, start, *identity_params, end],
+            f"""SELECT 1 FROM play_history
+                WHERE ({identity_pred}) AND played_at_epoch < ?
+                LIMIT 1""",
+            [*identity_params, start],
         ) as cursor:
-            returning_albums = [dict(row) for row in await cursor.fetchall()]
+            has_prior_history = await cursor.fetchone() is not None
+
+        returning_albums: list[dict] = []
+        if has_prior_history:
+            async with db.execute(
+                f"""WITH raw_albums AS MATERIALIZED (
+                    SELECT source_id, album_id, album, artist,
+                           MAX(CASE WHEN played_at_epoch >= ? THEN id END) AS representative_id,
+                           SUM(CASE WHEN played_at_epoch >= ? THEN 1 ELSE 0 END) AS count,
+                           MIN(CASE WHEN played_at_epoch >= ? THEN played_at_epoch END)
+                               AS first_return,
+                           MAX(CASE WHEN played_at_epoch < ? THEN played_at_epoch END)
+                               AS previous_play
+                    FROM play_history
+                    WHERE ({identity_pred}) AND played_at_epoch < ?
+                      AND album IS NOT NULL AND album != ''
+                    GROUP BY source_id, album_id, album, artist
+                ), albums AS (
+                    SELECT COALESCE(source_id, ?) AS normalized_source_id,
+                           COALESCE(album_id, '') AS album_id_key,
+                           CASE WHEN album_id IS NOT NULL AND album_id != '' THEN ''
+                                ELSE album END AS album_key,
+                           CASE WHEN album_id IS NOT NULL AND album_id != '' THEN ''
+                                ELSE COALESCE(artist, '') END AS artist_key,
+                           MAX(representative_id) AS representative_id,
+                           SUM(count) AS count,
+                           MIN(first_return) AS first_return,
+                           MAX(previous_play) AS previous_play
+                    FROM raw_albums
+                    GROUP BY normalized_source_id, album_id_key, album_key, artist_key
+                    HAVING MIN(first_return) - MAX(previous_play) >= 7776000
+                ) SELECT a.normalized_source_id AS source_id,
+                         a.album_id_key,
+                         a.album_key,
+                         a.artist_key,
+                         a.count,
+                         a.first_return,
+                         a.previous_play,
+                         p.album_id,
+                         p.album AS name,
+                         p.artist
+                  FROM albums a JOIN play_history p ON p.id = a.representative_id
+                  ORDER BY a.count DESC, name, a.normalized_source_id, p.album_id LIMIT 5""",
+                [start, start, start, start, *identity_params, end, LEGACY_SOURCE_ID],
+            ) as cursor:
+                raw_returning = [dict(row) for row in await cursor.fetchall()]
+
+            for row in raw_returning:
+                src_sql, src_params = _source_match_sql(row["source_id"])
+                album_id_key = row.pop("album_id_key")
+                album_key = row.pop("album_key")
+                artist_key = row.pop("artist_key")
+                if album_id_key:
+                    album_sql = "album_id = ? AND album IS NOT NULL AND album != ''"
+                    album_params = [album_id_key]
+                else:
+                    if artist_key == "":
+                        artist_sql = "(artist IS NULL OR artist = '')"
+                        artist_params: list = []
+                    else:
+                        artist_sql = "artist = ?"
+                        artist_params = [artist_key]
+                    album_sql = (
+                        f"(album_id IS NULL OR album_id = '') AND album = ? AND {artist_sql}"
+                    )
+                    album_params = [album_key, *artist_params]
+                async with db.execute(
+                    f"""SELECT SUM(listen_duration_sec)
+                        FROM play_history
+                        WHERE ({identity_pred})
+                          AND {src_sql}
+                          AND {album_sql}
+                          AND played_at_epoch >= ?
+                          AND played_at_epoch < ?""",
+                    [*identity_params, *src_params, *album_params, start, end],
+                ) as cursor:
+                    row["total_listen_sec"] = (await cursor.fetchone())[0]
+                returning_albums.append(row)
+
         rising = None
         if top_artists:
             source, column, _ = artist_query_source(artist_mode)

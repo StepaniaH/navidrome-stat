@@ -23,11 +23,20 @@ from src.stats_queries import get_top_albums, get_top_artists, get_top_tracks
 from src.stats_read_repository import QUERY_BUDGET_SECONDS
 from src.windows import (
     TIMEZONE_DEFAULT,
+    _date_window_bounds,
     _played_at_to_local_datetime,
     _source_predicate,
     _username_predicate,
+    _utc_epoch,
     _window_predicate,
     resolve_timezone,
+)
+
+_QUALITY_BY_CODE: tuple[DurationQuality, ...] = (
+    "unknown",
+    "lower_bound",
+    "estimated",
+    "reported",
 )
 
 
@@ -48,30 +57,62 @@ async def _available_years(
     tz_obj = timezone.utc if getattr(tz, "key", None) == "UTC" else tz
     async with db.execute(
         f"""
-        SELECT DISTINCT
-            CASE
-                WHEN strftime('%m-%d', played_at_epoch, 'unixepoch') IN ('01-01', '12-31')
-                THEN played_at_epoch - ((played_at_epoch % 900 + 900) % 900)
-                ELSE unixepoch(strftime('%Y-06-15 12:00:00', played_at_epoch, 'unixepoch'))
-            END AS sample_epoch,
-            NULL AS played_at
-        FROM play_history
-        WHERE ({identity_pred}) AND played_at_epoch IS NOT NULL
-        UNION ALL
-        SELECT NULL AS sample_epoch, played_at
-        FROM play_history
-        WHERE ({identity_pred}) AND played_at_epoch IS NULL
+        SELECT
+            (SELECT MIN(played_at_epoch)
+             FROM play_history
+             WHERE ({identity_pred}) AND played_at_epoch IS NOT NULL),
+            (SELECT MAX(played_at_epoch)
+             FROM play_history
+             WHERE ({identity_pred}) AND played_at_epoch IS NOT NULL)
         """,
         identity_params * 2,
     ) as cursor:
-        async for row in cursor:
-            if row[0] is not None:
-                try:
-                    years.add(datetime.fromtimestamp(int(row[0]), tz_obj).year)
-                except (OSError, OverflowError, ValueError):
+        min_epoch, max_epoch = await cursor.fetchone()
+    if min_epoch is not None and max_epoch is not None:
+        try:
+            min_year = datetime.fromtimestamp(int(min_epoch), tz_obj).year
+            max_year = datetime.fromtimestamp(int(max_epoch), tz_obj).year
+        except (OSError, OverflowError, ValueError):
+            min_year = max_year = None
+        if min_year is not None and max_year is not None:
+            years.add(min_year)
+            years.add(max_year)
+            for cand_year in range(min_year + 1, max_year):
+                if cand_year in years:
                     continue
-            elif row[1] is not None:
-                local = _played_at_to_local_datetime(row[1], tz)
+                try:
+                    y_start_str, y_end_str = _date_window_bounds(
+                        date(cand_year, 1, 1),
+                        date(cand_year, 12, 31),
+                        tz,
+                    )
+                except (OverflowError, ValueError):
+                    continue
+                y_start = _utc_epoch(y_start_str)
+                y_end = _utc_epoch(y_end_str)
+                async with db.execute(
+                    f"""
+                    SELECT 1 FROM play_history
+                    WHERE ({identity_pred})
+                      AND played_at_epoch >= ?
+                      AND played_at_epoch < ?
+                    LIMIT 1
+                    """,
+                    [*identity_params, y_start, y_end],
+                ) as cursor:
+                    if await cursor.fetchone() is not None:
+                        years.add(cand_year)
+    async with db.execute(
+        f"""
+        SELECT played_at
+        FROM play_history
+        WHERE ({identity_pred}) AND played_at_epoch IS NULL
+        """,
+        identity_params,
+    ) as cursor:
+        for (played_at,) in await cursor.fetchall():
+            if played_at is not None:
+                local = _played_at_to_local_datetime(played_at, tz)
                 if local is not None:
                     years.add(local.year)
     return sorted(years, reverse=True)
@@ -157,28 +198,50 @@ async def get_review_summary(
     unique_tracks = 0
     first_local: datetime | None = None
     last_local: datetime | None = None
-    tz_obj = timezone.utc if getattr(tz, "key", None) == "UTC" else tz
-    epoch_bucket_900 = "played_at_epoch - ((played_at_epoch % 900 + 900) % 900)"
+    is_utc = getattr(tz, "key", None) == "UTC"
+    tz_obj = timezone.utc if is_utc else tz
+    bucket_seconds = 3600 if is_utc else 900
+    epoch_bucket = (
+        f"played_at_epoch - ((played_at_epoch % {bucket_seconds} + {bucket_seconds}) "
+        f"% {bucket_seconds})"
+    )
+    quality_code_sql = """
+        CASE
+            WHEN listen_duration_sec IS NULL THEN 0
+            WHEN duration_confidence = 'lower_bound' THEN 1
+            WHEN source IS NULL OR source = 'poller' THEN
+                CASE
+                    WHEN session_id IS NULL OR session_id = '' OR finalized = 0 THEN 1
+                    ELSE 2
+                END
+            WHEN duration_confidence = 'reported' THEN 3
+            ELSE 2
+        END
+    """
 
     started = time.perf_counter()
     try:
         async with read_snapshot(path):
             async with connect_db(path) as db:
-                # 1. Time buckets pre-aggregated by aligned 900s UTC intervals.
+                # 1. Single-pass time buckets, totals, duration quality, and provenance.
                 async with db.execute(
                     f"""
                     SELECT
-                        {epoch_bucket_900} AS bucket_epoch,
+                        {epoch_bucket} AS bucket_epoch,
                         NULL AS played_at,
+                        COALESCE(source, 'poller') AS play_source,
+                        {quality_code_sql} AS quality_code,
                         COUNT(*) AS play_count,
                         COALESCE(SUM(listen_duration_sec), 0) AS listen_sec
                     FROM play_history
                     WHERE ({pred}) AND played_at_epoch IS NOT NULL
-                    GROUP BY bucket_epoch
+                    GROUP BY 1, 3, 4
                     UNION ALL
                     SELECT
                         NULL AS bucket_epoch,
                         played_at,
+                        COALESCE(source, 'poller') AS play_source,
+                        {quality_code_sql} AS quality_code,
                         1 AS play_count,
                         COALESCE(listen_duration_sec, 0) AS listen_sec
                     FROM play_history
@@ -186,113 +249,127 @@ async def get_review_summary(
                     """,
                     params * 2,
                 ) as cursor:
-                    async for bucket_epoch, played_at, play_count, listen_sec in cursor:
-                        try:
-                            local = (
-                                datetime.fromtimestamp(int(bucket_epoch), tz_obj)
-                                if bucket_epoch is not None
-                                else _played_at_to_local_datetime(played_at, tz)
+                    bucket_rows = await cursor.fetchall()
+                bucket_local_cache: dict[int, datetime | None] = {}
+                for (
+                    bucket_epoch,
+                    played_at,
+                    play_source,
+                    quality_code,
+                    play_count,
+                    listen_sec,
+                ) in bucket_rows:
+                    count = int(play_count or 0)
+                    seconds = int(listen_sec or 0)
+                    total_plays += count
+                    total_listen_sec += seconds
+                    duration_quality_counts[_QUALITY_BY_CODE[int(quality_code)]] += count
+                    source_key = str(play_source or "poller")
+                    play_source_counts[source_key] = (
+                        play_source_counts.get(source_key, 0) + count
+                    )
+                    if bucket_epoch is not None:
+                        epoch_key = int(bucket_epoch)
+                        if epoch_key in bucket_local_cache:
+                            local = bucket_local_cache[epoch_key]
+                        else:
+                            try:
+                                local = datetime.fromtimestamp(epoch_key, tz_obj)
+                            except (OSError, OverflowError, ValueError):
+                                local = None
+                            bucket_local_cache[epoch_key] = local
+                    else:
+                        local = _played_at_to_local_datetime(played_at, tz)
+                    if local is None:
+                        continue
+                    hourly_counts[local.hour] += count
+                    hourly_listen_sec[local.hour] += seconds
+                    weekday_counts[local.weekday()] += count
+                    weekday_listen_sec[local.weekday()] += seconds
+                    monthly_counts[local.month - 1] += count
+                    monthly_listen_sec[local.month - 1] += seconds
+                    local_day = local.date()
+                    daily_counts[local_day] = daily_counts.get(local_day, 0) + count
+                    daily_listen_sec[local_day] = (
+                        daily_listen_sec.get(local_day, 0) + seconds
+                    )
+                    active_dates.add(local_day)
+
+                # 2. Unique tracks (covering index, zero string concatenation) and exact endpoints.
+                if total_plays:
+                    async with db.execute(
+                        f"""
+                        WITH raw_tracks AS MATERIALIZED (
+                            SELECT source_id, track_id
+                            FROM play_history
+                            WHERE ({pred}) AND track_id IS NOT NULL AND track_id != ''
+                            GROUP BY source_id, track_id
+                        )
+                        SELECT COUNT(*) FROM (
+                            SELECT 1 FROM raw_tracks
+                            GROUP BY COALESCE(source_id, 'legacy'), track_id
+                        )
+                        """,
+                        params,
+                    ) as cursor:
+                        unique_tracks = int((await cursor.fetchone())[0] or 0)
+                    async with db.execute(
+                        f"""
+                        SELECT 1 FROM play_history
+                        WHERE ({pred}) AND (track_id IS NULL OR track_id = '')
+                        LIMIT 1
+                        """,
+                        params,
+                    ) as cursor:
+                        has_legacy_tracks = await cursor.fetchone() is not None
+                    if has_legacy_tracks:
+                        async with db.execute(
+                            f"""
+                            SELECT COUNT(*) FROM (
+                                SELECT 1 FROM play_history
+                                WHERE ({pred}) AND (track_id IS NULL OR track_id = '')
+                                GROUP BY COALESCE(source_id, 'legacy'),
+                                         COALESCE(title, ''),
+                                         COALESCE(artist, ''),
+                                         COALESCE(album, '')
                             )
-                        except (OSError, OverflowError, ValueError):
-                            continue
-                        if local is None:
-                            continue
-                        count = int(play_count or 0)
-                        seconds = int(listen_sec or 0)
-                        hourly_counts[local.hour] += count
-                        hourly_listen_sec[local.hour] += seconds
-                        weekday_counts[local.weekday()] += count
-                        weekday_listen_sec[local.weekday()] += seconds
-                        monthly_counts[local.month - 1] += count
-                        monthly_listen_sec[local.month - 1] += seconds
-                        local_day = local.date()
-                        daily_counts[local_day] = daily_counts.get(local_day, 0) + count
-                        daily_listen_sec[local_day] = (
-                            daily_listen_sec.get(local_day, 0) + seconds
-                        )
-                        active_dates.add(local_day)
+                            """,
+                            params,
+                        ) as cursor:
+                            unique_tracks += int((await cursor.fetchone())[0] or 0)
 
-                # 2. Totals, duration quality breakdown, and provenance counts.
-                async with db.execute(
-                    f"""
-                    SELECT
-                        COALESCE(source, 'poller') AS play_source,
-                        CASE
-                            WHEN listen_duration_sec IS NULL THEN 'unknown'
-                            WHEN duration_confidence = 'lower_bound' THEN 'lower_bound'
-                            WHEN COALESCE(source, 'poller') = 'poller'
-                                 AND (NULLIF(session_id, '') IS NULL OR COALESCE(finalized, 1) = 0)
-                                 THEN 'lower_bound'
-                            WHEN COALESCE(source, 'poller') = 'poller' THEN 'estimated'
-                            WHEN duration_confidence = 'reported' THEN 'reported'
-                            ELSE 'estimated'
-                        END AS quality,
-                        COUNT(*) AS play_count,
-                        COALESCE(SUM(listen_duration_sec), 0) AS listen_sec
-                    FROM play_history
-                    WHERE {pred}
-                    GROUP BY play_source, quality
-                    """,
-                    params,
-                ) as cursor:
-                    async for play_source, quality, play_count, listen_sec in cursor:
-                        count = int(play_count or 0)
-                        seconds = int(listen_sec or 0)
-                        total_plays += count
-                        total_listen_sec += seconds
-                        duration_quality_counts[quality] += count
-                        source_key = str(play_source or "poller")
-                        play_source_counts[source_key] = (
-                            play_source_counts.get(source_key, 0) + count
-                        )
-
-                # 3. Unique tracks and exact first/last timestamps.
-                async with db.execute(
-                    f"""
-                    SELECT
-                        COUNT(DISTINCT (
-                            COALESCE(source_id, 'legacy') || char(31) ||
-                            CASE
-                                WHEN NULLIF(track_id, '') IS NOT NULL
-                                    THEN 'id:' || track_id
-                                ELSE 'legacy:' || COALESCE(title, '') || char(31)
-                                     || COALESCE(artist, '') || char(31)
-                                     || COALESCE(album, '')
-                            END
-                        )) AS unique_tracks,
-                        MIN(played_at_epoch) AS min_epoch,
-                        MAX(played_at_epoch) AS max_epoch
-                    FROM play_history
-                    WHERE {pred}
-                    """,
-                    params,
-                ) as cursor:
-                    summary_row = await cursor.fetchone()
-                unique_tracks = int(summary_row[0] or 0)
-                min_epoch, max_epoch = summary_row[1], summary_row[2]
-                if min_epoch is not None:
                     async with db.execute(
-                        f"SELECT played_at FROM play_history WHERE ({pred}) AND played_at_epoch = ?",
-                        [*params, min_epoch],
+                        f"""
+                        SELECT
+                            (SELECT MIN(played_at_epoch) FROM play_history WHERE {pred}),
+                            (SELECT MAX(played_at_epoch) FROM play_history WHERE {pred})
+                        """,
+                        params * 2,
                     ) as cursor:
-                        for (played_at,) in await cursor.fetchall():
-                            local = _played_at_to_local_datetime(played_at, tz)
-                            if local is not None:
-                                if first_local is None or local < first_local:
-                                    first_local = local
-                                if max_epoch == min_epoch and (
-                                    last_local is None or local > last_local
-                                ):
+                        min_epoch, max_epoch = await cursor.fetchone()
+                    if min_epoch is not None:
+                        async with db.execute(
+                            f"SELECT played_at FROM play_history WHERE ({pred}) AND played_at_epoch = ?",
+                            [*params, min_epoch],
+                        ) as cursor:
+                            for (played_at,) in await cursor.fetchall():
+                                local = _played_at_to_local_datetime(played_at, tz)
+                                if local is not None:
+                                    if first_local is None or local < first_local:
+                                        first_local = local
+                                    if max_epoch == min_epoch and (
+                                        last_local is None or local > last_local
+                                    ):
+                                        last_local = local
+                    if max_epoch is not None and max_epoch != min_epoch:
+                        async with db.execute(
+                            f"SELECT played_at FROM play_history WHERE ({pred}) AND played_at_epoch = ?",
+                            [*params, max_epoch],
+                        ) as cursor:
+                            for (played_at,) in await cursor.fetchall():
+                                local = _played_at_to_local_datetime(played_at, tz)
+                                if local is not None and (last_local is None or local > last_local):
                                     last_local = local
-                if max_epoch is not None and max_epoch != min_epoch:
-                    async with db.execute(
-                        f"SELECT played_at FROM play_history WHERE ({pred}) AND played_at_epoch = ?",
-                        [*params, max_epoch],
-                    ) as cursor:
-                        for (played_at,) in await cursor.fetchall():
-                            local = _played_at_to_local_datetime(played_at, tz)
-                            if local is not None and (last_local is None or local > last_local):
-                                last_local = local
 
                 async with db.execute(
                     f"SELECT COUNT(*) FROM play_history WHERE {previous_pred}",

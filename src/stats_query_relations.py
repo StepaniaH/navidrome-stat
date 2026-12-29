@@ -8,8 +8,7 @@ preceding equal-length period.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 import aiosqlite
@@ -53,7 +52,7 @@ def _totals_query(
                 album,
                 NULLIF(artist, ''),
                 COUNT(*) AS play_count,
-                COALESCE(SUM(COALESCE(listen_duration_sec, 0)), 0)
+                COALESCE(SUM(listen_duration_sec), 0)
                     AS total_listen_sec,
                 COUNT(listen_duration_sec) AS duration_count,
                 COALESCE(SUM(
@@ -67,7 +66,7 @@ def _totals_query(
                 MAX(played_at_epoch) AS last_epoch
             FROM play_history
             WHERE ({predicate}) AND album IS NOT NULL AND album != ''
-            GROUP BY source_id, album_id, album, artist
+            GROUP BY +source_id, album_id, album, artist
         """
 
     source, name_column, _ = artist_query_source(
@@ -206,97 +205,6 @@ def _add_aggregate(target: dict, key, plays: int, duration: int) -> None:
     value["total_listen_sec"] += duration
 
 
-def _shape_query(
-    predicate: str,
-    params: list,
-    dimension: RelationDimension,
-    artist_mode: str = "combined",
-) -> tuple[str, list]:
-    if dimension == "artist":
-        name = "artist_credits(artist, artists, artist_id)" if artist_mode == "separate" else "artist"
-        eligible = "artist IS NOT NULL AND artist != ''"
-        if artist_mode == "separate":
-            eligible = f"({eligible}) OR artists IS NOT NULL"
-        return (
-            f"""
-            SELECT played_at_epoch, {name}, COALESCE(listen_duration_sec, 0)
-            FROM play_history
-            WHERE ({predicate}) AND ({eligible})
-            """,
-            params,
-        )
-    if dimension == "album":
-        return (
-            f"""
-            SELECT
-                played_at_epoch,
-                COALESCE(NULLIF(source_id, ''), ?),
-                NULLIF(album_id, ''),
-                album,
-                artist,
-                COALESCE(listen_duration_sec, 0)
-            FROM play_history
-            WHERE ({predicate}) AND album IS NOT NULL AND album != ''
-            """,
-            [LEGACY_SOURCE_ID, *params],
-        )
-    return (
-        f"""
-        SELECT played_at_epoch, client_name, COALESCE(listen_duration_sec, 0)
-        FROM play_history
-        WHERE {predicate}
-        """,
-        params,
-    )
-
-
-def _selected_key_resolver(
-    dimension: RelationDimension,
-    metadata: dict[str, dict],
-    selected_keys: set[str],
-) -> Callable[[tuple], str | None]:
-    """Resolve only visible identities, avoiding per-row public key creation."""
-    if dimension == "album":
-        identities = {
-            (
-                str(metadata[key].get("source_id") or LEGACY_SOURCE_ID),
-                str(metadata[key].get("entity_id") or ""),
-                "" if metadata[key].get("entity_id") else str(
-                    metadata[key].get("label") or ""
-                ),
-                "" if metadata[key].get("entity_id") else str(
-                    metadata[key].get("artist") or ""
-                ),
-            ): key
-            for key in selected_keys
-        }
-
-        def album_key(row: tuple) -> str | None:
-            entity_id = str(row[2] or "")
-            return identities.get((
-                str(row[1] or LEGACY_SOURCE_ID),
-                entity_id,
-                "" if entity_id else str(row[3] or ""),
-                "" if entity_id else str(row[4] or ""),
-            ))
-
-        return album_key
-
-    labels = {
-        str(metadata[key].get("label") or ""): key
-        for key in selected_keys
-    }
-    return lambda row: labels.get(str(row[1] or ""))
-
-
-def _utc_bucket_sql(column: str, grain: RelationGrain) -> str:
-    if grain == "month":
-        return f"strftime('%Y-%m', {column}, 'unixepoch')"
-    if grain == "week":
-        return f"date({column}, 'unixepoch', 'weekday 0', '-6 days')"
-    return f"date({column}, 'unixepoch')"
-
-
 async def _scan_album_shapes(
     db: aiosqlite.Connection,
     predicate: str,
@@ -306,88 +214,60 @@ async def _scan_album_shapes(
     grain: RelationGrain,
     trend_keys: set[str],
     matrix_keys: set[str],
+    metadata: dict[str, dict],
 ) -> tuple[dict[tuple[str, str], dict], dict[tuple[str, str], dict]]:
     """Aggregate album trends and dayparts in SQLite across all timezones."""
     await db.execute("""
         CREATE TEMP TABLE IF NOT EXISTS relation_selected_album (
-            entity_key TEXT PRIMARY KEY,
+            source_id_key TEXT NOT NULL,
+            album_id_key TEXT NOT NULL,
+            album_key TEXT NOT NULL,
+            artist_key TEXT NOT NULL,
+            entity_key TEXT NOT NULL,
             in_trend INTEGER NOT NULL,
-            in_matrix INTEGER NOT NULL
+            in_matrix INTEGER NOT NULL,
+            PRIMARY KEY (source_id_key, album_id_key, album_key, artist_key)
         ) WITHOUT ROWID
     """)
     await db.execute("DELETE FROM relation_selected_album")
     selected_keys = trend_keys | matrix_keys
+    selected_rows = []
+    for key in selected_keys:
+        meta = metadata[key]
+        source_id = str(meta.get("source_id") or LEGACY_SOURCE_ID)
+        entity_id = str(meta.get("entity_id") or "")
+        selected_rows.append((
+            source_id,
+            entity_id,
+            "" if entity_id else str(meta.get("label") or ""),
+            "" if entity_id else str(meta.get("artist") or ""),
+            key,
+            int(key in trend_keys),
+            int(key in matrix_keys),
+        ))
     await db.executemany(
         """
-        INSERT INTO relation_selected_album (entity_key, in_trend, in_matrix)
-        VALUES (?, ?, ?)
+        INSERT INTO relation_selected_album (
+            source_id_key, album_id_key, album_key, artist_key,
+            entity_key, in_trend, in_matrix
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
-        [
-            (key, int(key in trend_keys), int(key in matrix_keys))
-            for key in selected_keys
-        ],
+        selected_rows,
     )
-    entity_expression = """
-        'album:' || COALESCE(NULLIF(history.source_id, ''), ?) || char(31) ||
-        CASE
-            WHEN NULLIF(history.album_id, '') IS NOT NULL
-                THEN 'id:' || NULLIF(history.album_id, '')
-            ELSE 'legacy:' || history.album || char(31) ||
-                 COALESCE(NULLIF(history.artist, ''), '')
-        END
-    """
+    is_utc = getattr(tz, "key", None) == "UTC"
+    bucket_seconds = 21600 if is_utc else 900
+    tz_obj = timezone.utc if is_utc else tz
     trend: dict[tuple[str, str], dict] = {}
     matrix: dict[tuple[str, str], dict] = {}
-    if getattr(tz, "key", None) == "UTC":
-        bucket_sql = _utc_bucket_sql("history.played_at_epoch", grain)
-        async with db.execute(
-            f"""
-            SELECT
-                {bucket_sql} AS bucket,
-                CAST(
-                    (((history.played_at_epoch % 86400) + 86400) % 86400) / 21600
-                    AS INTEGER
-                ) AS daypart_index,
-                CASE
-                    WHEN selected.in_trend = 1 THEN selected.entity_key
-                    ELSE ?
-                END AS trend_key,
-                CASE
-                    WHEN selected.in_matrix = 1 THEN selected.entity_key
-                    ELSE NULL
-                END AS matrix_key,
-                COUNT(*) AS play_count,
-                COALESCE(SUM(COALESCE(history.listen_duration_sec, 0)), 0)
-                    AS total_listen_sec
-            FROM play_history AS history
-            LEFT JOIN relation_selected_album AS selected
-              ON selected.entity_key = ({entity_expression})
-            WHERE ({predicate})
-              AND history.album IS NOT NULL
-              AND history.album != ''
-              AND history.played_at_epoch IS NOT NULL
-            GROUP BY 1, 2, 3, 4
-            """,
-            [OTHER_KEY, LEGACY_SOURCE_ID, *params],
-        ) as cursor:
-            async for row in cursor:
-                if row[0] is None:
-                    continue
-                bucket = str(row[0])
-                daypart = DAYPARTS[int(row[1])]
-                plays = int(row[4] or 0)
-                duration = int(row[5] or 0)
-                _add_aggregate(trend, (bucket, str(row[2])), plays, duration)
-                if row[3] is not None:
-                    _add_aggregate(matrix, (str(row[3]), daypart), plays, duration)
-        return trend, matrix
-
     bucket_cache: dict[int, tuple[str, str] | None] = {}
     async with db.execute(
         f"""
         SELECT
-            history.played_at_epoch - ((history.played_at_epoch % 900 + 900) % 900)
-                AS bucket_epoch,
+            history.played_at_epoch - (
+                (history.played_at_epoch % {bucket_seconds} + {bucket_seconds})
+                % {bucket_seconds}
+            ) AS bucket_epoch,
             CASE
                 WHEN selected.in_trend = 1 THEN selected.entity_key
                 ELSE ?
@@ -397,11 +277,19 @@ async def _scan_album_shapes(
                 ELSE NULL
             END AS matrix_key,
             COUNT(*) AS play_count,
-            COALESCE(SUM(COALESCE(history.listen_duration_sec, 0)), 0)
-                AS total_listen_sec
+            COALESCE(SUM(listen_duration_sec), 0) AS total_listen_sec
         FROM play_history AS history
         LEFT JOIN relation_selected_album AS selected
-          ON selected.entity_key = ({entity_expression})
+          ON selected.source_id_key = COALESCE(NULLIF(history.source_id, ''), ?)
+         AND selected.album_id_key = COALESCE(NULLIF(history.album_id, ''), '')
+         AND selected.album_key = CASE
+             WHEN NULLIF(history.album_id, '') IS NOT NULL THEN ''
+             ELSE history.album
+         END
+         AND selected.artist_key = CASE
+             WHEN NULLIF(history.album_id, '') IS NOT NULL THEN ''
+             ELSE COALESCE(NULLIF(history.artist, ''), '')
+         END
         WHERE ({predicate})
           AND history.album IS NOT NULL
           AND history.album != ''
@@ -410,27 +298,28 @@ async def _scan_album_shapes(
         """,
         [OTHER_KEY, LEGACY_SOURCE_ID, *params],
     ) as cursor:
-        async for row in cursor:
-            if row[0] is None:
+        rows = await cursor.fetchall()
+    for row in rows:
+        if row[0] is None:
+            continue
+        epoch = int(row[0])
+        resolved = bucket_cache.get(epoch)
+        if epoch not in bucket_cache:
+            try:
+                local = datetime.fromtimestamp(epoch, tz_obj)
+            except (OSError, OverflowError, ValueError):
+                bucket_cache[epoch] = None
                 continue
-            epoch = int(row[0])
-            resolved = bucket_cache.get(epoch)
-            if epoch not in bucket_cache:
-                try:
-                    local = datetime.fromtimestamp(epoch, tz)
-                except (OSError, OverflowError, ValueError):
-                    bucket_cache[epoch] = None
-                    continue
-                resolved = (_bucket_for_day(local.date(), grain), _daypart(local.hour))
-                bucket_cache[epoch] = resolved
-            if resolved is None:
-                continue
-            bucket, daypart = resolved
-            plays = int(row[3] or 0)
-            duration = int(row[4] or 0)
-            _add_aggregate(trend, (bucket, str(row[1])), plays, duration)
-            if row[2] is not None:
-                _add_aggregate(matrix, (str(row[2]), daypart), plays, duration)
+            resolved = (_bucket_for_day(local.date(), grain), _daypart(local.hour))
+            bucket_cache[epoch] = resolved
+        if resolved is None:
+            continue
+        bucket, daypart = resolved
+        plays = int(row[3] or 0)
+        duration = int(row[4] or 0)
+        _add_aggregate(trend, (bucket, str(row[1])), plays, duration)
+        if row[2] is not None:
+            _add_aggregate(matrix, (str(row[2]), daypart), plays, duration)
     return trend, matrix
 
 
@@ -548,46 +437,7 @@ async def _scan_totals(
     )
 
 
-async def _scan_grouped_shapes_utc(
-    db: aiosqlite.Connection,
-    predicate: str,
-    params: list,
-    dimension: RelationDimension,
-    *,
-    grain: RelationGrain,
-    trend_keys: set[str],
-    matrix_keys: set[str],
-    metadata: dict[str, dict],
-) -> tuple[dict[tuple[str, str], dict], dict[tuple[str, str], dict]]:
-    """Group UTC artist/client observations before returning them to Python."""
-    query, query_params = _shape_query(predicate, params, dimension)
-    if grain == "month":
-        bucket = "strftime('%Y-%m', epoch, 'unixepoch')"
-    elif grain == "week":
-        bucket = "date(epoch, 'unixepoch', 'weekday 0', '-6 days')"
-    else:
-        bucket = "date(epoch, 'unixepoch')"
-    daypart = "CAST(((epoch % 86400 + 86400) % 86400) / 21600 AS INTEGER)"
-    statement = f"""WITH observations(epoch, name, duration) AS ({query})
-        SELECT {bucket} AS bucket, name, {daypart} AS daypart,
-               COUNT(*), SUM(duration)
-        FROM observations GROUP BY bucket, name, daypart"""
-    trend, matrix = {}, {}
-    key_for_row = _selected_key_resolver(dimension, metadata, trend_keys | matrix_keys)
-    async with db.execute(statement, query_params) as cursor:
-        async for row in cursor:
-            if row[0] is None:
-                continue
-            key = key_for_row(row)
-            count, duration = int(row[3]), int(row[4] or 0)
-            trend_key = key if key in trend_keys else OTHER_KEY
-            _add_aggregate(trend, (row[0], trend_key), count, duration)
-            if key in matrix_keys:
-                _add_aggregate(matrix, (key, DAYPARTS[row[2]]), count, duration)
-    return trend, matrix
-
-
-async def _scan_grouped_shapes_local(
+async def _scan_grouped_shapes(
     db: aiosqlite.Connection,
     predicate: str,
     params: list,
@@ -599,7 +449,7 @@ async def _scan_grouped_shapes_local(
     matrix_keys: set[str],
     metadata: dict[str, dict],
 ) -> tuple[dict[tuple[str, str], dict], dict[tuple[str, str], dict]]:
-    """Pre-aggregate non-UTC artist/client observations by 900s epoch buckets."""
+    """Pre-aggregate artist/client observations by integer epoch buckets."""
     await db.execute("""
         CREATE TEMP TABLE IF NOT EXISTS relation_selected_label (
             label TEXT PRIMARY KEY,
@@ -632,14 +482,19 @@ async def _scan_grouped_shapes_local(
         label_expr = "COALESCE(history.client_name, '')"
         extra_where = ""
 
+    is_utc = getattr(tz, "key", None) == "UTC"
+    bucket_seconds = 21600 if is_utc else 900
+    tz_obj = timezone.utc if is_utc else tz
     trend: dict[tuple[str, str], dict] = {}
     matrix: dict[tuple[str, str], dict] = {}
     bucket_cache: dict[int, tuple[str, str] | None] = {}
     async with db.execute(
         f"""
         SELECT
-            history.played_at_epoch - ((history.played_at_epoch % 900 + 900) % 900)
-                AS bucket_epoch,
+            history.played_at_epoch - (
+                (history.played_at_epoch % {bucket_seconds} + {bucket_seconds})
+                % {bucket_seconds}
+            ) AS bucket_epoch,
             CASE
                 WHEN selected.in_trend = 1 THEN selected.entity_key
                 ELSE ?
@@ -649,8 +504,7 @@ async def _scan_grouped_shapes_local(
                 ELSE NULL
             END AS matrix_key,
             COUNT(*) AS play_count,
-            COALESCE(SUM(COALESCE(history.listen_duration_sec, 0)), 0)
-                AS total_listen_sec
+            COALESCE(SUM(listen_duration_sec), 0) AS total_listen_sec
         FROM play_history AS history
         LEFT JOIN relation_selected_label AS selected
           ON selected.label = {label_expr}
@@ -661,27 +515,28 @@ async def _scan_grouped_shapes_local(
         """,
         [OTHER_KEY, *params],
     ) as cursor:
-        async for row in cursor:
-            if row[0] is None:
+        rows = await cursor.fetchall()
+    for row in rows:
+        if row[0] is None:
+            continue
+        epoch = int(row[0])
+        resolved = bucket_cache.get(epoch)
+        if epoch not in bucket_cache:
+            try:
+                local = datetime.fromtimestamp(epoch, tz_obj)
+            except (OSError, OverflowError, ValueError):
+                bucket_cache[epoch] = None
                 continue
-            epoch = int(row[0])
-            resolved = bucket_cache.get(epoch)
-            if epoch not in bucket_cache:
-                try:
-                    local = datetime.fromtimestamp(epoch, tz)
-                except (OSError, OverflowError, ValueError):
-                    bucket_cache[epoch] = None
-                    continue
-                resolved = (_bucket_for_day(local.date(), grain), _daypart(local.hour))
-                bucket_cache[epoch] = resolved
-            if resolved is None:
-                continue
-            bucket, daypart = resolved
-            plays = int(row[3] or 0)
-            duration = int(row[4] or 0)
-            _add_aggregate(trend, (bucket, str(row[1])), plays, duration)
-            if row[2] is not None:
-                _add_aggregate(matrix, (str(row[2]), daypart), plays, duration)
+            resolved = (_bucket_for_day(local.date(), grain), _daypart(local.hour))
+            bucket_cache[epoch] = resolved
+        if resolved is None:
+            continue
+        bucket, daypart = resolved
+        plays = int(row[3] or 0)
+        duration = int(row[4] or 0)
+        _add_aggregate(trend, (bucket, str(row[1])), plays, duration)
+        if row[2] is not None:
+            _add_aggregate(matrix, (str(row[2]), daypart), plays, duration)
     return trend, matrix
 
 
@@ -695,7 +550,10 @@ async def _scan_separate_artist_shapes(
     trend_keys: set[str],
     matrix_keys: set[str],
 ) -> tuple[dict[tuple[str, str], dict], dict[tuple[str, str], dict]]:
-    """Pre-aggregate separate-artist credits by 900s epoch bucket in SQLite."""
+    """Pre-aggregate separate-artist credits by integer epoch buckets in SQLite."""
+    is_utc = getattr(tz, "key", None) == "UTC"
+    bucket_seconds = 21600 if is_utc else 900
+    tz_obj = timezone.utc if is_utc else tz
     trend: dict[tuple[str, str], dict] = {}
     matrix: dict[tuple[str, str], dict] = {}
     bucket_cache: dict[int, tuple[str, str] | None] = {}
@@ -703,10 +561,13 @@ async def _scan_separate_artist_shapes(
     async with db.execute(
         f"""
         SELECT
-            played_at_epoch - ((played_at_epoch % 900 + 900) % 900) AS bucket_epoch,
+            played_at_epoch - (
+                (played_at_epoch % {bucket_seconds} + {bucket_seconds})
+                % {bucket_seconds}
+            ) AS bucket_epoch,
             artist_credits(artist, artists, artist_id) AS credits_json,
             COUNT(*) AS play_count,
-            COALESCE(SUM(COALESCE(listen_duration_sec, 0)), 0) AS total_listen_sec
+            COALESCE(SUM(listen_duration_sec), 0) AS total_listen_sec
         FROM play_history
         WHERE ({predicate})
           AND ((artist IS NOT NULL AND artist != '') OR artists IS NOT NULL)
@@ -715,37 +576,38 @@ async def _scan_separate_artist_shapes(
         """,
         params,
     ) as cursor:
-        async for row in cursor:
-            if row[0] is None:
+        rows = await cursor.fetchall()
+    for row in rows:
+        if row[0] is None:
+            continue
+        epoch = int(row[0])
+        resolved = bucket_cache.get(epoch)
+        if epoch not in bucket_cache:
+            try:
+                local = datetime.fromtimestamp(epoch, tz_obj)
+            except (OSError, OverflowError, ValueError):
+                bucket_cache[epoch] = None
                 continue
-            epoch = int(row[0])
-            resolved = bucket_cache.get(epoch)
-            if epoch not in bucket_cache:
-                try:
-                    local = datetime.fromtimestamp(epoch, tz)
-                except (OSError, OverflowError, ValueError):
-                    bucket_cache[epoch] = None
-                    continue
-                resolved = (_bucket_for_day(local.date(), grain), _daypart(local.hour))
-                bucket_cache[epoch] = resolved
-            if resolved is None:
-                continue
-            credits_json = row[1]
-            cached_keys = credit_cache.get(credits_json)
-            if cached_keys is None:
-                entity_keys = {f"artist:{credit['name']}" for credit in json.loads(credits_json)}
-                row_trend_keys = {key if key in trend_keys else OTHER_KEY for key in entity_keys}
-                row_matrix_keys = entity_keys & matrix_keys
-                cached_keys = (row_trend_keys, row_matrix_keys)
-                credit_cache[credits_json] = cached_keys
-            bucket, daypart = resolved
-            plays = int(row[2] or 0)
-            duration = int(row[3] or 0)
-            row_trend_keys, row_matrix_keys = cached_keys
-            for trend_key in row_trend_keys:
-                _add_aggregate(trend, (bucket, trend_key), plays, duration)
-            for entity_key in row_matrix_keys:
-                _add_aggregate(matrix, (entity_key, daypart), plays, duration)
+            resolved = (_bucket_for_day(local.date(), grain), _daypart(local.hour))
+            bucket_cache[epoch] = resolved
+        if resolved is None:
+            continue
+        credits_json = row[1]
+        cached_keys = credit_cache.get(credits_json)
+        if cached_keys is None:
+            entity_keys = {f"artist:{credit['name']}" for credit in json.loads(credits_json)}
+            row_trend_keys = {key if key in trend_keys else OTHER_KEY for key in entity_keys}
+            row_matrix_keys = entity_keys & matrix_keys
+            cached_keys = (row_trend_keys, row_matrix_keys)
+            credit_cache[credits_json] = cached_keys
+        bucket, daypart = resolved
+        plays = int(row[2] or 0)
+        duration = int(row[3] or 0)
+        row_trend_keys, row_matrix_keys = cached_keys
+        for trend_key in row_trend_keys:
+            _add_aggregate(trend, (bucket, trend_key), plays, duration)
+        for entity_key in row_matrix_keys:
+            _add_aggregate(matrix, (entity_key, daypart), plays, duration)
     return trend, matrix
 
 
@@ -771,6 +633,7 @@ async def _scan_shapes(
             grain=grain,
             trend_keys=trend_keys,
             matrix_keys=matrix_keys,
+            metadata=metadata,
         )
     if dimension == "artist" and artist_mode == "separate":
         return await _scan_separate_artist_shapes(
@@ -782,18 +645,7 @@ async def _scan_shapes(
             trend_keys=trend_keys,
             matrix_keys=matrix_keys,
         )
-    if getattr(tz, "key", None) == "UTC":
-        return await _scan_grouped_shapes_utc(
-            db,
-            predicate,
-            params,
-            dimension,
-            grain=grain,
-            trend_keys=trend_keys,
-            matrix_keys=matrix_keys,
-            metadata=metadata,
-        )
-    return await _scan_grouped_shapes_local(
+    return await _scan_grouped_shapes(
         db,
         predicate,
         params,

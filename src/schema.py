@@ -393,7 +393,7 @@ async def _apply_migrations(db: aiosqlite.Connection, db_path: str) -> None:
         """)
         await db.execute("""
             CREATE INDEX IF NOT EXISTS idx_play_history_source_album_id_epoch
-            ON play_history(source_id, album_id, played_at_epoch DESC)
+            ON play_history(source_id, album_id, album, artist, played_at_epoch DESC)
         """)
         await db.execute("""
             CREATE INDEX IF NOT EXISTS idx_play_history_source_track_id_epoch
