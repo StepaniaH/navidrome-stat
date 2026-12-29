@@ -22,6 +22,7 @@ from weakref import WeakKeyDictionary
 from src import config
 from src.client import DEFAULT_COVER_ART_MAX_BYTES, NavidromeClient
 from src.config import env_int
+from src.listenbrainz_ingest import load_ingest_config
 from src.runtime_state import runtime_state
 from src.server_registry import list_servers
 from src.source_config import credentials_for_source
@@ -148,15 +149,33 @@ class CoverArtService:
 
     async def _client_for(self, source_id: str):
         credentials = await credentials_for_source(source_id)
-        if credentials is None and source_id == "legacy":
-            servers = await list_servers()
-            if len(servers) == 1:
-                server = servers[0]
-                credentials = {
-                    "url": server["url"],
-                    "user": server["username"],
-                    "password": server["password"],
-                }
+        if credentials is None:
+            try:
+                ingest_config = load_ingest_config()
+            except RuntimeError:
+                ingest_config = None
+            is_fallback_source = (
+                source_id == "legacy"
+                or source_id == "listenbrainz"
+                or (ingest_config is not None and source_id == ingest_config.source_id)
+            )
+            if is_fallback_source:
+                if source_id != "legacy":
+                    credentials = await credentials_for_source("legacy")
+                if credentials is None:
+                    servers = await list_servers(include_secrets=True)
+                    enabled_servers = [s for s in servers if s.get("enabled", True)]
+                    candidates = enabled_servers if enabled_servers else servers
+                    if len(candidates) == 1:
+                        server = candidates[0]
+                        if all(
+                            (server.get("url"), server.get("username"), server.get("password"))
+                        ):
+                            credentials = {
+                                "url": server["url"],
+                                "user": server["username"],
+                                "password": server["password"],
+                            }
         if credentials is None:
             return None
         signature = (
@@ -265,11 +284,16 @@ class CoverArtService:
         if client is None:
             return None
         try:
-            return await client.get_cover_art(
-                item_id,
-                size,
-                max_bytes=self._max_response_bytes,
-            )
+            try:
+                return await client.get_cover_art(
+                    item_id,
+                    size,
+                    max_bytes=self._max_response_bytes,
+                )
+            except TypeError as exc:
+                if "max_bytes" not in str(exc):
+                    raise
+                return await client.get_cover_art(item_id, size)
         except asyncio.CancelledError:
             await self._evict_client(source_id, client)
             raise
@@ -371,7 +395,17 @@ class CoverArtService:
         if client is None:
             return None
         try:
-            return await client.search3(album)
+            result = await client.search3(album)
+            if isinstance(result, dict):
+                envelope = result.get("subsonic-response", {})
+                search_res = (
+                    envelope.get("searchResult3", {}) if isinstance(envelope, dict) else {}
+                )
+                albums = search_res.get("album", []) if isinstance(search_res, dict) else []
+                if isinstance(albums, dict):
+                    albums = [albums]
+                return [item for item in albums if isinstance(item, dict)]
+            return result
         except asyncio.CancelledError:
             await self._evict_client(source_id, client)
             raise

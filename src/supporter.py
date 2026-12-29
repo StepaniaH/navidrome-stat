@@ -1,8 +1,7 @@
 """Offline Ed25519 Supporter Key verification, encrypted SQLite storage, and masking.
 
-Zero external dependencies beyond Python stdlib and existing local modules:
-implements RFC 8032 Ed25519 signature verification directly in stdlib so
-supporter recognition remains 100% offline with zero outbound requests.
+Uses ``cryptography``'s OpenSSL-backed Ed25519 verification so supporter
+recognition remains 100% offline with zero outbound requests.
 """
 
 from __future__ import annotations
@@ -14,19 +13,36 @@ import json
 import logging
 import os
 import re
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Sequence
 
 import aiosqlite
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    PublicFormat,
+    load_pem_public_key,
+)
 
 from src import config
 from src.schema import set_meta_value
-from src.secretbox import SecretBoxError, decrypt, encrypt, is_encrypted, read_key_if_present
+from src.secretbox import (
+    SecretBoxError,
+    decrypt,
+    encrypt,
+    is_encrypted,
+    key_path,
+    read_key_if_present,
+)
 from src.sqlite import connect_db
 
 _LOG = logging.getLogger("navidrome-stat")
 _WARNED_INVALID_SIGNATURES: set[tuple[str, str]] = set()
+_ABOUT_CACHE_GUARD = threading.RLock()
+_ABOUT_SUMMARY_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 
 Tier = Literal["personal", "patron"]
 Origin = Literal["db", "env", "none"]
@@ -52,18 +68,22 @@ TRUSTED_PUBLIC_KEYS_PEM: tuple[str, ...] = (
     ),
 )
 
-# ── RFC 8032 Ed25519 curve constants ──────────────────────────
-
-_P = (1 << 255) - 19
-_L = (1 << 252) + 27742317777372353535851937790883648493
-_D = (-121665 * pow(121666, _P - 2, _P)) % _P
-_D2 = (2 * _D) % _P
-_SQRT_M1 = pow(2, (_P - 1) // 4, _P)
-
-_BY = (4 * pow(5, _P - 2, _P)) % _P
-_BX = 15112221349535400772501151409588531511454012693041857206046113283949847762202
-_BASE_POINT: tuple[int, int, int, int] = (_BX, _BY, 1, (_BX * _BY) % _P)
-_IDENTITY: tuple[int, int, int, int] = (0, 1, 1, 0)
+# All 8 canonical small-order torsion points on Curve25519 (order 1, 2, 4, 8),
+# plus the 2 non-canonical sign-bit encodings of y=1 and y=p-1.
+_SMALL_ORDER_PUBLIC_KEYS: frozenset[bytes] = frozenset(
+    {
+        bytes.fromhex("0000000000000000000000000000000000000000000000000000000000000000"),
+        bytes.fromhex("0000000000000000000000000000000000000000000000000000000000000080"),
+        bytes.fromhex("0100000000000000000000000000000000000000000000000000000000000000"),
+        bytes.fromhex("0100000000000000000000000000000000000000000000000000000000000080"),
+        bytes.fromhex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),
+        bytes.fromhex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+        bytes.fromhex("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"),
+        bytes.fromhex("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85"),
+        bytes.fromhex("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"),
+        bytes.fromhex("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa"),
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -78,71 +98,23 @@ def _path(db_path: str | None = None) -> str:
     return config.DATABASE_PATH if db_path is None else db_path
 
 
-def _point_add(
-    p1: tuple[int, int, int, int],
-    p2: tuple[int, int, int, int],
-) -> tuple[int, int, int, int]:
-    x1, y1, z1, t1 = p1
-    x2, y2, z2, t2 = p2
-    a = ((y1 - x1) * (y2 - x2)) % _P
-    b = ((y1 + x1) * (y2 + x2)) % _P
-    c = (t1 * _D2 * t2) % _P
-    d = (z1 * 2 * z2) % _P
-    e = (b - a) % _P
-    f = (d - c) % _P
-    g = (d + c) % _P
-    h = (b + a) % _P
-    return (e * f) % _P, (g * h) % _P, (f * g) % _P, (e * h) % _P
-
-
-def _scalar_mul(scalar: int, point: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
-    acc = _IDENTITY
-    addend = point
-    k = scalar
-    while k > 0:
-        if k & 1:
-            acc = _point_add(acc, addend)
-        addend = _point_add(addend, addend)
-        k >>= 1
-    return acc
-
-
-def _points_equal(
-    p1: tuple[int, int, int, int],
-    p2: tuple[int, int, int, int],
-) -> bool:
-    x1, y1, z1, _ = p1
-    x2, y2, z2, _ = p2
-    return (x1 * z2 - x2 * z1) % _P == 0 and (y1 * z2 - y2 * z1) % _P == 0
-
-
-def _decode_point(raw: bytes) -> tuple[int, int, int, int] | None:
-    if len(raw) != 32:
+def _file_stat(path: Path) -> tuple[int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
         return None
-    sign = raw[31] >> 7
-    y = int.from_bytes(raw, "little") & ((1 << 255) - 1)
-    if y >= _P:
-        return None
-    y2 = (y * y) % _P
-    u = (y2 - 1) % _P
-    v = (_D * y2 + 1) % _P
-    v3 = (v * v * v) % _P
-    v7 = (v3 * v3 * v) % _P
-    x = (u * v3 * pow((u * v7) % _P, (_P - 5) // 8, _P)) % _P
-    vx2 = (v * x * x) % _P
-    if vx2 == (-u) % _P:
-        x = (x * _SQRT_M1) % _P
-    elif vx2 != u:
-        return None
-    if x == 0 and sign == 1:
-        return None
-    if (x & 1) != sign:
-        x = _P - x
-    return x, y, 1, (x * y) % _P
+    return (st.st_mtime_ns, st.st_size, st.st_mode)
 
 
-def _is_small_order(point: tuple[int, int, int, int]) -> bool:
-    return _points_equal(_scalar_mul(8, point), _IDENTITY)
+def invalidate_supporter_cache(db_path: str | None = None) -> None:
+    """Drop cached ``/api/about`` supporter summaries after state mutations."""
+    with _ABOUT_CACHE_GUARD:
+        if db_path is None:
+            _ABOUT_SUMMARY_CACHE.clear()
+        else:
+            target = os.path.abspath(db_path)
+            for key in [k for k in _ABOUT_SUMMARY_CACHE if k[0] == target]:
+                _ABOUT_SUMMARY_CACHE.pop(key, None)
 
 
 def parse_public_key_pem(pem: str) -> bytes:
@@ -150,23 +122,14 @@ def parse_public_key_pem(pem: str) -> bytes:
     if not isinstance(pem, str) or not pem.strip():
         raise ValueError("empty public key PEM")
     normalized = pem.strip().replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
-    begin = "-----BEGIN PUBLIC KEY-----"
-    end = "-----END PUBLIC KEY-----"
-    if begin not in normalized or end not in normalized:
-        raise ValueError("missing PUBLIC KEY PEM markers")
-    body = normalized.split(begin, 1)[1].split(end, 1)[0]
-    body = re.sub(r"\s+", "", body)
-    if not body:
-        raise ValueError("empty PUBLIC KEY PEM body")
     try:
-        der = base64.b64decode(body, validate=True)
-    except (ValueError, TypeError) as exc:
-        raise ValueError("invalid base64 in PUBLIC KEY PEM") from exc
-    if len(der) != 44 or not der.startswith(_SPKI_ED25519_PREFIX):
+        key = load_pem_public_key(normalized.encode("ascii"))
+    except (UnicodeEncodeError, ValueError, TypeError) as exc:
+        raise ValueError("invalid Ed25519 PUBLIC KEY PEM") from exc
+    if not isinstance(key, Ed25519PublicKey):
         raise ValueError("not an Ed25519 SPKI public key")
-    raw = der[len(_SPKI_ED25519_PREFIX) :]
-    point = _decode_point(raw)
-    if point is None or _is_small_order(point):
+    raw = key.public_bytes(Encoding.Raw, PublicFormat.Raw)
+    if len(raw) != 32 or raw in _SMALL_ORDER_PUBLIC_KEYS:
         raise ValueError("invalid or small-order Ed25519 public key")
     return raw
 
@@ -177,7 +140,7 @@ TRUSTED_PUBLIC_KEYS: tuple[bytes, ...] = tuple(
 
 
 def verify_ed25519(public_key: bytes, message: bytes, signature: bytes) -> bool:
-    """Verify an RFC 8032 Ed25519 signature using pure Python stdlib math."""
+    """Verify an RFC 8032 Ed25519 signature using ``cryptography``."""
     if not isinstance(public_key, (bytes, bytearray)) or len(public_key) != 32:
         return False
     if not isinstance(signature, (bytes, bytearray)) or len(signature) != 64:
@@ -185,19 +148,16 @@ def verify_ed25519(public_key: bytes, message: bytes, signature: bytes) -> bool:
     if not isinstance(message, (bytes, bytearray)):
         return False
     pub_bytes = bytes(public_key)
-    r_bytes = bytes(signature[:32])
-    s = int.from_bytes(signature[32:], "little")
-    if s >= _L:
+    if pub_bytes in _SMALL_ORDER_PUBLIC_KEYS:
         return False
-    point_a = _decode_point(pub_bytes)
-    point_r = _decode_point(r_bytes)
-    if point_a is None or point_r is None or _is_small_order(point_a):
+    try:
+        Ed25519PublicKey.from_public_bytes(pub_bytes).verify(
+            bytes(signature),
+            bytes(message),
+        )
+    except (InvalidSignature, ValueError):
         return False
-    h = hashlib.sha512(r_bytes + pub_bytes + bytes(message)).digest()
-    k = int.from_bytes(h, "little") % _L
-    lhs = _scalar_mul(s, _BASE_POINT)
-    rhs = _point_add(point_r, _scalar_mul(k, point_a))
-    return _points_equal(lhs, rhs)
+    return True
 
 
 def _b64u_decode(segment: str) -> bytes | None:
@@ -358,21 +318,25 @@ async def save_supporter_key(raw_key: str, *, db_path: str | None = None) -> Non
     async with connect_db(path) as db:
         await set_meta_value(db, SUPPORTER_KEY_META_KEY, sealed)
         await db.commit()
+    invalidate_supporter_cache(path)
 
 
 async def clear_supporter_key(*, db_path: str | None = None) -> None:
     """Remove any stored Supporter Key from ``schema_meta``."""
     path = _path(db_path)
     if not Path(path).exists():
+        invalidate_supporter_cache(path)
         return
     async with connect_db(path) as db:
         async with db.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'"
         ) as cursor:
             if await cursor.fetchone() is None:
+                invalidate_supporter_cache(path)
                 return
         await db.execute("DELETE FROM schema_meta WHERE key = ?", (SUPPORTER_KEY_META_KEY,))
         await db.commit()
+    invalidate_supporter_cache(path)
 
 
 async def save_supporter_show_header(show: bool, *, db_path: str | None = None) -> None:
@@ -382,6 +346,7 @@ async def save_supporter_show_header(show: bool, *, db_path: str | None = None) 
     async with connect_db(path) as db:
         await set_meta_value(db, SUPPORTER_SHOW_HEADER_META_KEY, "true" if show else "false")
         await db.commit()
+    invalidate_supporter_cache(path)
 
 
 async def resolve_supporter_state(
@@ -513,13 +478,35 @@ async def about_supporter_summary(
     public_keys: Sequence[bytes] | None = None,
 ) -> dict[str, Any]:
     """Minimal non-sensitive supporter summary exposed on GET /api/about."""
-    state = await resolve_supporter_state(db_path=db_path, public_keys=public_keys)
-    return {
+    path = _path(db_path)
+    abs_path = os.path.abspath(path)
+    keys = TRUSTED_PUBLIC_KEYS if public_keys is None else tuple(public_keys)
+    cache_key = (
+        abs_path,
+        os.getenv("STATS_SUPPORTER_KEY"),
+        os.getenv("STATS_SUPPORTER_SHOW_HEADER"),
+        keys,
+        _file_stat(Path(abs_path)),
+        _file_stat(Path(abs_path + "-wal")),
+        _file_stat(key_path(abs_path)),
+    )
+    with _ABOUT_CACHE_GUARD:
+        cached = _ABOUT_SUMMARY_CACHE.get(cache_key)
+        if cached is not None:
+            return dict(cached)
+
+    state = await resolve_supporter_state(db_path=path, public_keys=public_keys)
+    summary = {
         "active": state["active"],
         "tier": state["tier"],
         "issued_at": state["issued_at"],
         "show_in_header": state["show_in_header"],
     }
+    with _ABOUT_CACHE_GUARD:
+        if len(_ABOUT_SUMMARY_CACHE) >= 32:
+            _ABOUT_SUMMARY_CACHE.clear()
+        _ABOUT_SUMMARY_CACHE[cache_key] = dict(summary)
+    return summary
 
 
 async def settings_supporter_document(

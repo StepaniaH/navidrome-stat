@@ -8,6 +8,7 @@ import logging
 import sqlite3
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from httpx import ASGITransport, AsyncClient
 
 from src import config, supporter
@@ -57,9 +58,8 @@ def test_embedded_production_public_key_loads_and_rejects_test_vectors():
     assert len(supporter.TRUSTED_PUBLIC_KEYS) == len(supporter.TRUSTED_PUBLIC_KEYS_PEM)
     for key_bytes in supporter.TRUSTED_PUBLIC_KEYS:
         assert len(key_bytes) == 32
-        point = supporter._decode_point(key_bytes)
-        assert point is not None
-        assert not supporter._is_small_order(point)
+        assert Ed25519PublicKey.from_public_bytes(key_bytes) is not None
+        assert key_bytes not in supporter._SMALL_ORDER_PUBLIC_KEYS
     # Throwaway test keys must never verify against the embedded production key
     assert supporter.verify_supporter_key(PERSONAL_KEY) is None
     assert supporter.verify_supporter_key(PATRON_KEY) is None
@@ -132,8 +132,10 @@ def test_verify_ed25519_key_rotation_and_security_rejections():
     assert supporter.verify_ed25519(pub1, msg + b"x", bytes(sig)) is False
 
     # Reject non-canonical S >= L (Ed25519 malleability)
+    ed25519_l = (1 << 252) + 27742317777372353535851937790883648493
+    ed25519_p = (1 << 255) - 19
     non_canonical = bytearray(sig)
-    non_canonical[32:] = supporter._L.to_bytes(32, "little")
+    non_canonical[32:] = ed25519_l.to_bytes(32, "little")
     assert supporter.verify_ed25519(pub1, msg, bytes(non_canonical)) is False
 
     # Reject invalid point / wrong sizes / small-order key
@@ -141,7 +143,7 @@ def test_verify_ed25519_key_rotation_and_security_rejections():
     assert supporter.verify_ed25519(pub1, msg, bytes(sig[:63])) is False
     assert supporter.verify_ed25519(b"\x01" + (b"\x00" * 31), msg, bytes(sig)) is False
     bad_r = bytearray(sig)
-    bad_r[:32] = supporter._P.to_bytes(32, "little")
+    bad_r[:32] = ed25519_p.to_bytes(32, "little")
     assert supporter.verify_ed25519(pub1, msg, bytes(bad_r)) is False
 
 

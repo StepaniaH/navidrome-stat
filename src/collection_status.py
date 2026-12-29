@@ -10,7 +10,7 @@ from src.source_config import has_full_config, resolve_effective_source_config
 
 
 async def collection_status(source_id: str | None = None) -> dict:
-    servers = await list_servers()
+    servers = await list_servers(include_secrets=False)
     if not servers and has_full_config(await resolve_effective_source_config()):
         servers = [{"id": "legacy", "enabled": True}]
     servers = [server for server in servers if not source_id or server["id"] == source_id]

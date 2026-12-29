@@ -368,6 +368,25 @@ class AuthStatusResponse(BaseModel):
     username: Optional[str] = None
 
 
+class ViewerTokenCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    source_id: Optional[str] = Field(default=None, max_length=128)
+    username: Optional[str] = Field(default=None, max_length=128)
+
+
+class ViewerTokenItem(BaseModel):
+    id: str
+    name: str
+    token_preview: str
+    source_id: Optional[str] = None
+    username: Optional[str] = None
+    created_at: str
+
+
+class ViewerTokenCreatedResponse(ViewerTokenItem):
+    token: str
+
+
 class PrivacySettingsResponse(BaseModel):
     retention_days: Optional[int] = None
     permanent: bool = True
@@ -509,6 +528,44 @@ class ServerTestResponse(BaseModel):
     message: str
     category: ConnectionTestCategory = "unknown"
     upstream_code: Optional[int] = None
+
+
+class ArtistBackfillStatusResponse(BaseModel):
+    source_id: str
+    missing_track_count: int
+    missing_history_rows: int
+    missing_attempt_rows: int
+
+
+class ArtistBackfillRequest(BaseModel):
+    apply: bool = False
+    limit: int = Field(default=100, ge=1, le=500)
+    after_track_id: str = Field(default="", max_length=128)
+
+
+class ArtistBackfillChange(BaseModel):
+    track_id: str
+    artists: list[dict[str, Optional[str]]]
+    history_rows: int
+    attempt_rows: int
+
+
+class ArtistBackfillUpdated(BaseModel):
+    history_rows: int = 0
+    attempt_rows: int = 0
+
+
+class ArtistBackfillRunResponse(BaseModel):
+    mode: Literal["preview", "apply"]
+    source_id: str
+    tracks_checked: int
+    tracks_resolved: int
+    unresolved_tracks: int
+    history_rows: int
+    attempt_rows: int
+    next_after_track_id: Optional[str] = None
+    changes: list[ArtistBackfillChange]
+    updated: Optional[ArtistBackfillUpdated] = None
 
 
 class ConnectionDiagnosticsResponse(BaseModel):

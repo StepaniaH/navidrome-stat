@@ -7,7 +7,7 @@ import aiosqlite
 from src import config
 from src.sqlite import connect_db
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 LEGACY_SOURCE_ID = "legacy"
 LEGACY_SOURCE_NAME = "Legacy environment source"
 
@@ -404,6 +404,23 @@ async def _apply_migrations(db: aiosqlite.Connection, db_path: str) -> None:
             ON play_history(client_name, played_at_epoch DESC)
         """)
         await _set_schema_version(db, 15)
+
+    if version < 16:
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS viewer_tokens (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                token_preview TEXT NOT NULL,
+                source_id TEXT,
+                username TEXT,
+                created_at TEXT NOT NULL
+            )
+        """)
+        existing_generation = await get_meta_value(db, "session_generation")
+        if existing_generation is None:
+            await set_meta_value(db, "session_generation", "1")
+        await _set_schema_version(db, 16)
 
 
 async def _encrypt_saved_credentials(db: aiosqlite.Connection, db_path: str) -> None:

@@ -9,15 +9,16 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from src import collectors, config
 from src.auth import (
     AccessContext,
+    _presented_bearer_token,
     authorization_context,
     bind_access_context,
     is_auth_enabled,
@@ -185,6 +186,61 @@ app.add_middleware(
 )
 
 
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _normalize_host_netloc(netloc: str) -> str:
+    lowered = netloc.strip().lower()
+    if lowered.endswith(":80"):
+        return lowered[:-3]
+    if lowered.endswith(":443"):
+        return lowered[:-4]
+    return lowered
+
+
+def _csrf_origin_allowed(request: Request) -> bool:
+    """Reject cross-site cookie-authenticated mutations using Origin / Sec-Fetch-Site."""
+    if request.method not in _MUTATING_METHODS:
+        return True
+    if _presented_bearer_token(request) is not None:
+        return True
+
+    sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        return False
+
+    origin = request.headers.get("origin", "").strip()
+    if not origin:
+        return True
+    if origin.lower() == "null":
+        return False
+
+    origin_netloc = urlsplit(origin).netloc.lower()
+    if not origin_netloc:
+        return False
+
+    expected_hosts: set[str] = set()
+    xf_host = request.headers.get("x-forwarded-host", "").strip()
+    if xf_host:
+        first_hop = xf_host.split(",", 1)[0].strip().lower()
+        if first_hop:
+            expected_hosts.add(first_hop)
+            expected_hosts.add(_normalize_host_netloc(first_hop))
+    host_header = request.headers.get("host", "").strip().lower()
+    if host_header:
+        expected_hosts.add(host_header)
+        expected_hosts.add(_normalize_host_netloc(host_header))
+    base_netloc = urlsplit(str(request.base_url)).netloc.lower()
+    if base_netloc:
+        expected_hosts.add(base_netloc)
+        expected_hosts.add(_normalize_host_netloc(base_netloc))
+
+    return (
+        origin_netloc in expected_hosts
+        or _normalize_host_netloc(origin_netloc) in expected_hosts
+    )
+
+
 @app.middleware("http")
 async def stats_auth_middleware(request: Request, call_next):
     if not is_auth_enabled():
@@ -199,8 +255,12 @@ async def stats_auth_middleware(request: Request, call_next):
         return await call_next(request)
     access = authorization_context(request)
     if access is not None:
+        if not _csrf_origin_allowed(request):
+            return JSONResponse({"detail": "Forbidden"}, status_code=403)
         if access.level == "viewer":
             if not _viewer_path_allowed(request):
+                if path in {"/settings", "/settings/"} and request.method in {"GET", "HEAD"}:
+                    return RedirectResponse(url="/", status_code=303)
                 return JSONResponse({"detail": "Forbidden"}, status_code=403)
             if not _apply_viewer_query_scope(request, access):
                 return JSONResponse({"detail": "Forbidden"}, status_code=403)
@@ -235,7 +295,7 @@ if os.path.exists(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
-@app.get("/")
+@app.get("/", include_in_schema=False)
 async def root():
     index_file = os.path.join(STATIC_DIR, "index.html")
     if os.path.exists(index_file):
@@ -243,12 +303,12 @@ async def root():
     return {"message": "Dashboard not found"}
 
 
-@app.get("/history")
+@app.get("/history", include_in_schema=False)
 async def history_page():
     return FileResponse(os.path.join(STATIC_DIR, "history.html"))
 
 
-@app.get("/review")
+@app.get("/review", include_in_schema=False)
 async def review_page():
     review_file = os.path.join(STATIC_DIR, "review.html")
     if os.path.exists(review_file):
@@ -256,7 +316,7 @@ async def review_page():
     raise HTTPException(status_code=404, detail="Review page not found")
 
 
-@app.get("/settings")
+@app.get("/settings", include_in_schema=False)
 async def settings_page():
     settings_file = os.path.join(STATIC_DIR, "settings.html")
     if os.path.exists(settings_file):

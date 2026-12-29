@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -61,6 +62,12 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Extract version
         id: version
         shell: bash
@@ -82,6 +89,8 @@ jobs:
           tags: |
             stepaniah/navidrome-statistic:${{ github.ref_name }}
             ${{ steps.version.outputs.is_prerelease == 'false' && 'stepaniah/navidrome-statistic:latest' || '' }}
+            ghcr.io/stepaniah/navidrome-stat:${{ github.ref_name }}
+            ${{ steps.version.outputs.is_prerelease == 'false' && 'ghcr.io/stepaniah/navidrome-stat:latest' || '' }}
           labels: |
             org.opencontainers.image.source=https://github.com/StepaniaH/navidrome-stat
             org.opencontainers.image.version=${{ steps.version.outputs.app_version }}
@@ -95,12 +104,14 @@ jobs:
         env:
           APP_VERSION: ${{ steps.version.outputs.app_version }}
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
-          IMAGE_NAME: stepaniah/navidrome-statistic
+          DOCKERHUB_IMAGE: stepaniah/navidrome-statistic
+          GHCR_IMAGE: ghcr.io/stepaniah/navidrome-stat
         run: |
           python3 scripts/release_notes.py "$APP_VERSION" > release-notes.md
-          printf '\n\n### Container image\n\n' >> release-notes.md
-          printf 'Image: `%s:%s`\n\n' "$IMAGE_NAME" "$GITHUB_REF_NAME" >> release-notes.md
-          printf 'Digest: `%s@%s`\n\n' "$IMAGE_NAME" "$IMAGE_DIGEST" >> release-notes.md
+          printf '\n\n### Container images\n\n' >> release-notes.md
+          printf -- '- Docker Hub: `%s:%s`\n' "$DOCKERHUB_IMAGE" "$GITHUB_REF_NAME" >> release-notes.md
+          printf -- '- GHCR: `%s:%s`\n\n' "$GHCR_IMAGE" "$GITHUB_REF_NAME" >> release-notes.md
+          printf 'Digest: `%s@%s` / `%s@%s`\n\n' "$DOCKERHUB_IMAGE" "$IMAGE_DIGEST" "$GHCR_IMAGE" "$IMAGE_DIGEST" >> release-notes.md
           printf '%s\n' 'To roll back, deploy a previously published version tag. If the target version predates a schema migration, restore the matching data-volume backup instead of starting an unsupported downgrade.' >> release-notes.md
 
       - name: Create or update GitHub Release

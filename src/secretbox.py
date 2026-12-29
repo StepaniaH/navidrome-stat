@@ -101,11 +101,12 @@ def decrypt(value: str, key: bytes | None = None, *, db_path: str | None = None)
 
 def unwrap(value: str | None, key: bytes | None = None, *, db_path: str | None = None) -> str:
     """Decrypt or degrade to empty string; never raises for storage reads."""
-    if not value:
-        return ""
-    if not is_encrypted(value):
+    if not value or not is_encrypted(value):
         return ""
     try:
-        return decrypt(value, key, db_path=db_path)
+        key_bytes = key if key is not None else read_key_if_present(db_path)
+        if key_bytes is None:
+            return ""
+        return decrypt(value, key_bytes, db_path=db_path)
     except SecretBoxError:
         return ""

@@ -6,8 +6,14 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
 
+from src import config
+from src.artist_backfill import (
+    apply_artist_backfill,
+    count_missing_artist_credits,
+    preview_artist_backfill,
+)
+from src.artist_metadata import ArtistMetadataResolver
 from src.client import NavidromeClient
-from src.collector_manager import CollectorManager  # noqa: F401  (docs parity)
 from src.collectors import (
     CollectorApplyError,
     apply_collector_runtime_or_rollback,
@@ -15,7 +21,6 @@ from src.collectors import (
 )
 from src.connection_diagnostics import probe_connection
 from src.database import (
-    SCHEMA_VERSION,
     delete_server,
     get_server,
     list_servers,
@@ -23,7 +28,9 @@ from src.database import (
 )
 from src.runtime_state import runtime_state
 from src.schemas import (
-    AboutResponse,
+    ArtistBackfillRequest,
+    ArtistBackfillRunResponse,
+    ArtistBackfillStatusResponse,
     ServerRequest,
     ServerResponse,
     ServerTestResponse,
@@ -31,9 +38,9 @@ from src.schemas import (
     SourceConfigUpdate,
     SourceTestRequest,
     SourceTestResponse,
-    SupporterSummaryResponse,
 )
 from src.source_config import (
+    credentials_for_source,
     get_saved_source_config,
     has_full_config,
     redacted_view,
@@ -41,9 +48,7 @@ from src.source_config import (
     resolve_source_config,
     validate_source_url,
 )
-from src.stats_service import server_mutation_lock, stats_service
-from src.supporter import about_supporter_summary
-from src.version import APP_VERSION, LICENSE, PROJECT_NAME, PROJECT_URL
+from src.stats_service import playback_mutation_lock, server_mutation_lock, stats_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -191,7 +196,8 @@ def _server_view(server: dict) -> ServerResponse:
         retry_in_seconds = max(0, int((snapshot["retry_at"] - now).total_seconds()))
     return ServerResponse(
         id=server["id"], display_name=server["display_name"], url=server["url"],
-        username=server["username"], password_configured=bool(server.get("password")),
+        username=server["username"],
+        password_configured=bool(server.get("password_configured") or server.get("password")),
         enabled=bool(server.get("enabled", True)),
         backfill_playlist_id=server.get("backfill_playlist_id"),
         backfill_summary=snapshot.get("backfill"),
@@ -208,7 +214,7 @@ def _server_view(server: dict) -> ServerResponse:
 
 @router.get("/api/servers", response_model=list[ServerResponse])
 async def api_servers_get():
-    return [_server_view(server) for server in await list_servers()]
+    return [_server_view(server) for server in await list_servers(include_secrets=False)]
 
 
 @router.post("/api/servers", response_model=ServerResponse)
@@ -314,15 +320,83 @@ async def api_servers_test(server_id: str, body: ServerRequest | None = None):
     )
 
 
-@router.get("/api/about", response_model=AboutResponse)
-async def api_about():
-    summary = await about_supporter_summary()
-    return AboutResponse(
-        name=PROJECT_NAME,
-        version=APP_VERSION,
-        schema_version=SCHEMA_VERSION,
-        features=["多 Navidrome 服务器", "播放历史统计", "隐私数据管理", "本地外观偏好"],
-        license=LICENSE,
-        project_url=PROJECT_URL,
-        supporter=SupporterSummaryResponse(**summary),
+@router.get(
+    "/api/servers/{server_id}/artist-backfill",
+    response_model=ArtistBackfillStatusResponse,
+)
+async def api_server_artist_backfill_status(server_id: str):
+    """Count tracks and rows for a server still missing structured artist credits."""
+    if server_id != "legacy":
+        server = await get_server(server_id, include_secrets=False)
+        if server is None:
+            raise HTTPException(status_code=404, detail="Server not found")
+    return await count_missing_artist_credits(config.DATABASE_PATH, server_id)
+
+
+@router.post(
+    "/api/servers/{server_id}/artist-backfill",
+    response_model=ArtistBackfillRunResponse,
+)
+async def api_server_artist_backfill_run(
+    server_id: str,
+    body: ArtistBackfillRequest,
+):
+    """Preview or apply missing structured artist credits online without stopping the app."""
+    if server_id == "legacy":
+        creds = await credentials_for_source("legacy")
+        if creds is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Incomplete credentials for legacy source",
+            )
+    else:
+        server = await get_server(server_id, include_secrets=True)
+        if server is None:
+            raise HTTPException(status_code=404, detail="Server not found")
+        if not all((server.get("url"), server.get("username"), server.get("password"))):
+            raise HTTPException(
+                status_code=409,
+                detail="Incomplete credentials for this server",
+            )
+        creds = {
+            "url": server["url"],
+            "user": server["username"],
+            "password": server["password"],
+        }
+
+    client = NavidromeClient(
+        url=creds["url"],
+        user=creds["user"],
+        password=creds["password"],
     )
+    try:
+        preview = await preview_artist_backfill(
+            config.DATABASE_PATH,
+            server_id,
+            ArtistMetadataResolver(client),
+            limit=body.limit,
+            after_track_id=body.after_track_id,
+        )
+        updated: dict[str, int] | None = None
+        if body.apply:
+            if preview["changes"]:
+                async with playback_mutation_lock():
+                    updated = await apply_artist_backfill(config.DATABASE_PATH, preview)
+                await stats_service.invalidate()
+            else:
+                updated = {"history_rows": 0, "attempt_rows": 0}
+        return {
+            **preview,
+            "mode": "apply" if body.apply else "preview",
+            "updated": updated,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Online artist backfill failed (type=%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Artist backfill failed") from exc
+    finally:
+        try:
+            await client.close()
+        except Exception:
+            logger.error("Failed to close artist backfill NavidromeClient")

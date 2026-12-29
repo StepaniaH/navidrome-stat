@@ -6,6 +6,11 @@ import os
 from pathlib import Path
 from typing import Optional
 
+from dotenv import load_dotenv
+
+# Support local .env configuration before reading DATABASE_URL or other env vars.
+load_dotenv()
+
 LOCAL_DATA_DIR = ".data"
 DATABASE_FILENAME = "navidrome_stats.db"
 

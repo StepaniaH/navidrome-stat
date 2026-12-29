@@ -130,7 +130,7 @@ async def _history_record_count() -> int:
 
 async def build_connection_diagnostics() -> dict[str, Any]:
     """Return a redacted aggregate suitable for authenticated settings UI."""
-    servers = await list_servers()
+    servers = await list_servers(include_secrets=False)
     if servers:
         enabled = [server for server in servers if server.get("enabled", True)]
         source_ids = [server["id"] for server in enabled]

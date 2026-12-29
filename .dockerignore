@@ -28,12 +28,29 @@ htmlcov/
 .openchamber/
 .codex/
 .agents/
+.artideck/
+.claude/
+.gemini/
 .DS_Store
 node_modules/
 test-results/
 playwright-report/
 tests/
 docs/
+assets/
+scripts/
+deploy/
+.github/
+ca_profile.xml
+package.json
+package-lock.json
+playwright.config.js
+tailwind.config.js
+pyproject.toml
+pytest.ini
+requirements-dev.txt
+Dockerfile
+docker-compose.yml
 *.md
 
 # Local working notes and task drafts

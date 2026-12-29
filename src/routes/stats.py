@@ -309,7 +309,7 @@ async def api_dashboard_snapshot(
     return await _query_stats(lambda: stats_service.dashboard(scope))
 
 
-@router.get("/api/stats/summary", response_model=SummaryStat)
+@router.get("/api/stats/summary", response_model=SummaryStat, deprecated=True)
 async def api_summary_stats(
     days: int = Query(default=STATS_DAYS_ALL, ge=0, le=STATS_DAYS_MAX),
     timezone: str = Query(default=TIMEZONE_DEFAULT),
@@ -329,7 +329,7 @@ async def api_summary_stats(
     )
 
 
-@router.get("/api/stats/players", response_model=list[PlayerStat])
+@router.get("/api/stats/players", response_model=list[PlayerStat], deprecated=True)
 async def api_player_stats(
     days: int = Query(default=STATS_DAYS_ALL, ge=0, le=STATS_DAYS_MAX),
     timezone: str = Query(default=TIMEZONE_DEFAULT),
@@ -349,7 +349,7 @@ async def api_player_stats(
     )
 
 
-@router.get("/api/stats/transcoding", response_model=list[TranscodingStat])
+@router.get("/api/stats/transcoding", response_model=list[TranscodingStat], deprecated=True)
 async def api_transcoding_stats(
     days: int = Query(default=STATS_DAYS_ALL, ge=0, le=STATS_DAYS_MAX),
     timezone: str = Query(default=TIMEZONE_DEFAULT),
@@ -393,7 +393,7 @@ async def api_short_play_stats(
     )
 
 
-@router.get("/api/stats/sources", response_model=list[SourceStat])
+@router.get("/api/stats/sources", response_model=list[SourceStat], deprecated=True)
 async def api_source_stats(
     days: int = Query(default=STATS_DAYS_ALL, ge=0, le=STATS_DAYS_MAX),
     timezone: str = Query(default=TIMEZONE_DEFAULT),
@@ -413,7 +413,7 @@ async def api_source_stats(
     )
 
 
-@router.get("/api/stats/servers", response_model=list[ServerStat])
+@router.get("/api/stats/servers", response_model=list[ServerStat], deprecated=True)
 async def api_server_stats(
     days: int = Query(default=STATS_DAYS_ALL, ge=0, le=STATS_DAYS_MAX),
     timezone: str = Query(default=TIMEZONE_DEFAULT),
@@ -433,7 +433,7 @@ async def api_server_stats(
     )
 
 
-@router.get("/api/stats/hourly", response_model=list[HourlyStat])
+@router.get("/api/stats/hourly", response_model=list[HourlyStat], deprecated=True)
 async def api_hourly_stats(
     days: int = Query(default=STATS_DAYS_ALL, ge=0, le=STATS_DAYS_MAX),
     timezone: str = Query(default=TIMEZONE_DEFAULT),
@@ -453,7 +453,7 @@ async def api_hourly_stats(
     )
 
 
-@router.get("/api/stats/heatmap", response_model=list[WeekdayHourStat])
+@router.get("/api/stats/heatmap", response_model=list[WeekdayHourStat], deprecated=True)
 async def api_weekday_hour_stats(
     days: int = Query(default=STATS_DAYS_DEFAULT, ge=0, le=STATS_DAYS_MAX),
     timezone: str = Query(default=TIMEZONE_DEFAULT),
@@ -473,7 +473,7 @@ async def api_weekday_hour_stats(
     )
 
 
-@router.get("/api/stats/daily", response_model=list[DailyStat])
+@router.get("/api/stats/daily", response_model=list[DailyStat], deprecated=True)
 async def api_daily_stats(
     days: int = Query(
         default=DAILY_DAYS_DEFAULT,
@@ -497,7 +497,7 @@ async def api_daily_stats(
     )
 
 
-@router.get("/api/stats/top-artists", response_model=list[TopArtistItem])
+@router.get("/api/stats/top-artists", response_model=list[TopArtistItem], deprecated=True)
 async def api_top_artists(
     limit: int = Query(
         default=TOP_LIMIT_DEFAULT,
@@ -528,7 +528,7 @@ async def api_top_artists(
     )
 
 
-@router.get("/api/stats/top-albums", response_model=list[TopAlbumItem])
+@router.get("/api/stats/top-albums", response_model=list[TopAlbumItem], deprecated=True)
 async def api_top_albums(
     limit: int = Query(
         default=TOP_LIMIT_DEFAULT,
@@ -557,7 +557,7 @@ async def api_top_albums(
     )
 
 
-@router.get("/api/stats/top-tracks", response_model=list[TopTrackItem])
+@router.get("/api/stats/top-tracks", response_model=list[TopTrackItem], deprecated=True)
 async def api_top_tracks(
     limit: int = Query(
         default=TOP_LIMIT_DEFAULT,
@@ -719,7 +719,7 @@ async def api_now_playing(
         raise HTTPException(status_code=503, detail="Stats temporarily unavailable")
 
 
-@router.get("/api/stats/history", response_model=list[HistoryItem])
+@router.get("/api/stats/history", response_model=list[HistoryItem], deprecated=True)
 async def api_playback_history(
     limit: int = Query(
         default=HISTORY_LIMIT_DEFAULT,

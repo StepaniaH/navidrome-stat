@@ -26,7 +26,13 @@ jobs:
       - name: Create virtualenv and install dev dependencies
         run: |
           python -m venv .venv
-          .venv/bin/pip install -r requirements-dev.txt
+          .venv/bin/pip install --no-cache-dir -r requirements-dev.txt
+
+      - name: Verify runtime lockfile installs from binary wheels
+        run: |
+          python -m venv .venv-lock
+          .venv-lock/bin/pip install --no-cache-dir --only-binary=:all: -r requirements.lock
+          rm -rf .venv-lock
 
       - name: Ruff
         run: .venv/bin/ruff check .
@@ -46,6 +52,11 @@ jobs:
         run: |
           npm ci
           npm run test:unit
+
+      - name: Check vendored frontend assets are up to date
+        run: |
+          npm run build:assets
+          git diff --exit-code src/static/vendor
 
       - name: Run stats benchmark
         id: benchmark

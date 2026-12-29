@@ -3,8 +3,9 @@
 import logging
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
+from src.backup import create_online_backup_archive
 from src.privacy_ops import (
     RETENTION_MAX_DAYS,
     RETENTION_MIN_DAYS,
@@ -67,6 +68,28 @@ async def api_update_privacy_settings(body: PrivacySettingsUpdate):
 @router.get("/api/privacy/storage", response_model=StorageStatsResponse)
 async def api_privacy_storage():
     return await get_storage_stats()
+
+
+@router.get("/api/privacy/backup")
+async def api_privacy_backup(
+    include_secret_key: bool = Query(default=False),
+):
+    """Download a consistent online SQLite snapshot archive (admin-only)."""
+    try:
+        archive_bytes, filename = await create_online_backup_archive(
+            include_secret_key=include_secret_key
+        )
+    except Exception as exc:
+        logger.error("Online backup failed (type=%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Backup failed") from exc
+    return Response(
+        content=archive_bytes,
+        media_type="application/gzip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/api/privacy/retention/preview", response_model=RetentionPreviewResponse)

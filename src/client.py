@@ -4,7 +4,6 @@ import secrets
 import string
 
 import httpx
-from dotenv import load_dotenv
 
 DEFAULT_COVER_ART_MAX_BYTES = 10 * 1024 * 1024
 
@@ -12,9 +11,6 @@ DEFAULT_COVER_ART_MAX_BYTES = 10 * 1024 * 1024
 class CoverArtTooLargeError(ValueError):
     """The upstream cover exceeded the configured proxy response limit."""
 
-
-# Support local .env configuration.
-load_dotenv()
 
 def generate_auth(password: str):
     salt = ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(6))

@@ -116,24 +116,29 @@ async def replace_saved_source_config(
             raise
 
 
-async def credentials_for_source(source_id: str) -> Optional[dict[str, str]]:
+async def credentials_for_source(
+    source_id: str,
+    db_path: str | None = None,
+) -> Optional[dict[str, str]]:
     """Resolve upstream credentials for a saved server or the legacy fallback."""
     from src.server_registry import get_server
 
-    server = await get_server(source_id)
+    server = await get_server(source_id, db_path=db_path)
     if server is not None:
+        if not all((server.get("url"), server.get("username"), server.get("password"))):
+            return None
         return {
             "url": server["url"],
             "user": server["username"],
             "password": server["password"],
         }
     if source_id == LEGACY_SOURCE_ID:
-        config = await resolve_effective_source_config()
-        if has_full_config(config):
+        effective = await resolve_effective_source_config(db_path=db_path)
+        if has_full_config(effective):
             return {
-                "url": config["url"] or "",
-                "user": config["user"] or "",
-                "password": config["password"] or "",
+                "url": effective["url"] or "",
+                "user": effective["user"] or "",
+                "password": effective["password"] or "",
             }
     return None
 

@@ -8,7 +8,7 @@ import aiosqlite
 
 from src import config
 from src.core_types import ServerConfig
-from src.secretbox import decrypt, encrypt, is_encrypted, read_key_if_present
+from src.secretbox import encrypt, is_encrypted, read_key_if_present, unwrap
 from src.sqlite import connect_db
 
 logger = logging.getLogger(__name__)
@@ -18,21 +18,33 @@ def _path(db_path: str | None = None) -> str:
     return config.DATABASE_PATH if db_path is None else db_path
 
 
-def _decrypt_credential(value: str | None, key: bytes | None) -> str:
+def _decrypt_credential(value: str | None, key: bytes | None, path: str) -> str:
     """Open a stored credential, degrading to empty on any failure."""
     if not value:
         return ""
     if not is_encrypted(value):
         logger.error("Saved credential is not encrypted (type=%s)", type(value).__name__)
         return ""
-    try:
-        return decrypt(value, key)
-    except Exception as exc:
-        logger.error("Saved credential decryption failed (type=%s)", type(exc).__name__)
+    if key is None:
         return ""
+    decrypted = unwrap(value, key, db_path=path)
+    if not decrypted:
+        logger.error("Saved credential decryption failed")
+    return decrypted
 
 
-async def list_servers(db_path: str | None = None):
+def _read_key_safely(path: str) -> bytes | None:
+    try:
+        return read_key_if_present(path)
+    except Exception:
+        return None
+
+
+async def list_servers(
+    db_path: str | None = None,
+    *,
+    include_secrets: bool = True,
+):
     path = _path(db_path)
     async with connect_db(path) as db:
         db.row_factory = aiosqlite.Row
@@ -41,12 +53,13 @@ async def list_servers(db_path: str | None = None):
             "backfill_playlist_id FROM servers ORDER BY created_at, id"
         ) as cursor:
             rows = [dict(row) for row in await cursor.fetchall()]
-    try:
-        key = read_key_if_present(path)
-    except Exception:
-        key = None
+    key = _read_key_safely(path) if (include_secrets and any(r["password"] for r in rows)) else None
     for row in rows:
-        row["password"] = _decrypt_credential(row["password"], key)
+        raw_password = row["password"]
+        row["password_configured"] = bool(raw_password)
+        row["password"] = (
+            _decrypt_credential(raw_password, key, path) if include_secrets else ""
+        )
     return rows
 
 
@@ -61,9 +74,32 @@ async def list_server_options(db_path: str | None = None) -> list[dict[str, str]
             return [dict(row) for row in await cursor.fetchall()]
 
 
-async def get_server(server_id: str, db_path: str | None = None):
-    rows = await list_servers(db_path)
-    return next((row for row in rows if row["id"] == server_id), None)
+async def get_server(
+    server_id: str,
+    db_path: str | None = None,
+    *,
+    include_secrets: bool = True,
+):
+    path = _path(db_path)
+    async with connect_db(path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, display_name, url, username, password, enabled, "
+            "backfill_playlist_id FROM servers WHERE id = ?",
+            (server_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+    if row is None:
+        return None
+    record = dict(row)
+    raw_password = record["password"]
+    record["password_configured"] = bool(raw_password)
+    if include_secrets and raw_password:
+        key = _read_key_safely(path)
+        record["password"] = _decrypt_credential(raw_password, key, path)
+    else:
+        record["password"] = ""
+    return record
 
 
 async def save_server(

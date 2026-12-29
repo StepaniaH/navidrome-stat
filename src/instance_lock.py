@@ -1,7 +1,7 @@
 """Hold a process lock for the lifetime of one database-backed collector."""
 
 import errno
-import os
+import fcntl
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -17,18 +17,7 @@ def database_instance_lock(database_path: str):
     database.parent.mkdir(parents=True, exist_ok=True)
     with database.with_name(database.name + ".lock").open("a+b") as lock:
         try:
-            if os.name == "nt":
-                import msvcrt
-
-                if lock.tell() == 0:
-                    lock.write(b"\0")
-                    lock.flush()
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             if exc.errno not in {errno.EACCES, errno.EAGAIN}:
                 raise
@@ -39,8 +28,4 @@ def database_instance_lock(database_path: str):
         try:
             yield
         finally:
-            if os.name == "nt":
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(lock, fcntl.LOCK_UN)
+            fcntl.flock(lock, fcntl.LOCK_UN)

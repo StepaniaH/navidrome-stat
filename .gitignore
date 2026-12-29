@@ -31,6 +31,9 @@ secret.key
 .openchamber/
 .codex/
 .agents/
+.artideck/
+.claude/
+.gemini/
 
 # Local working notes and task drafts
 .local/

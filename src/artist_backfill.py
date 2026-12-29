@@ -15,11 +15,48 @@ from src.artist_credits import encode_artists
 from src.artist_metadata import ArtistMetadataResolver
 from src.client import NavidromeClient
 from src.server_registry import get_server
+from src.source_config import credentials_for_source
 from src.sqlite import connect_db
 
 # ListenBrainz recording IDs are not Navidrome song IDs, even when source IDs
 # happen to match. Never use them for getSong or update those rows by track ID.
 _HISTORY_FILTER = "source IN ('poller', 'backfill', 'song_history')"
+
+
+async def count_missing_artist_credits(db_path: str, source_id: str) -> dict:
+    """Count Navidrome tracks and rows still missing structured artist credits."""
+    async with connect_db(db_path) as db:
+        async with db.execute(
+            f"""
+            SELECT
+                COUNT(DISTINCT track_id) AS missing_track_count,
+                COALESCE(SUM(history_rows), 0) AS missing_history_rows,
+                COALESCE(SUM(attempt_rows), 0) AS missing_attempt_rows
+            FROM (
+                SELECT track_id, COUNT(*) AS history_rows, 0 AS attempt_rows
+                FROM play_history
+                WHERE source_id = ? AND {_HISTORY_FILTER}
+                    AND artists IS NULL AND track_id IS NOT NULL
+                    AND track_id != '' AND length(track_id) <= 128
+                GROUP BY track_id
+                UNION ALL
+                SELECT track_id, 0 AS history_rows, COUNT(*) AS attempt_rows
+                FROM play_attempts
+                WHERE source_id = ? AND artists IS NULL
+                    AND track_id IS NOT NULL AND track_id != ''
+                    AND length(track_id) <= 128
+                GROUP BY track_id
+            )
+            """,
+            (source_id, source_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+    return {
+        "source_id": source_id,
+        "missing_track_count": int(row[0] or 0) if row else 0,
+        "missing_history_rows": int(row[1] or 0) if row else 0,
+        "missing_attempt_rows": int(row[2] or 0) if row else 0,
+    }
 
 
 async def preview_artist_backfill(
@@ -108,7 +145,11 @@ async def _run(args) -> dict:
     if not Path(args.database).is_file():
         raise ValueError("database must already exist")
     if args.source_id == "legacy":
-        client = NavidromeClient()
+        creds = await credentials_for_source("legacy", db_path=args.database)
+        if creds is not None:
+            client = NavidromeClient(creds["url"], creds["user"], creds["password"])
+        else:
+            client = NavidromeClient()
     else:
         server = await get_server(args.source_id, args.database)
         if not server or not all(server.get(key) for key in ("url", "username", "password")):
