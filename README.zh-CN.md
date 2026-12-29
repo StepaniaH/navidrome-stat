@@ -7,29 +7,30 @@
 
 # Navidrome Stat
 
-自托管的 Navidrome 收听统计面板，汇总不同 Subsonic 兼容客户端与服务器上的播放活动，在本地 SQLite 中呈现收听历史、多维图表与月度/年度回顾。
+自托管的 Navidrome 收听统计面板，将不同 Subsonic 兼容客户端与服务器的播放活动沉淀到本地 SQLite，提供音乐优先排行、交叉分析图表、月度/年度收听回顾与纯本地离线分享海报。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.9.6-blue)](https://github.com/StepaniaH/navidrome-stat/releases)
+[![Release](https://img.shields.io/github/v/release/StepaniaH/navidrome-stat)](https://github.com/StepaniaH/navidrome-stat/releases)
+[![Tests](https://github.com/StepaniaH/navidrome-stat/actions/workflows/tests.yml/badge.svg)](https://github.com/StepaniaH/navidrome-stat/actions/workflows/tests.yml)
 [![Docker Pulls](https://img.shields.io/docker/pulls/stepaniah/navidrome-statistic)](https://hub.docker.com/r/stepaniah/navidrome-statistic)
 [![Unraid Community Apps](https://img.shields.io/badge/Unraid-Community_Apps-F15A2C?logo=unraid&logoColor=white)](https://ca.unraid.net/apps/navidrome-stat-0xfttrp0mywwfl)
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[项目官网](https://navidrome-stat.stepaniah.me/zh/) · [快速开始](#快速开始) · [文档中心](docs/README.zh-CN.md) · [配置说明](docs/configuration.zh-CN.md) · [赞助商](#赞助商) · [支持项目](#支持-navidrome-stat)
+[项目官网](https://navidrome-stat.stepaniah.me/?lang=zh-CN) · [快速开始](#快速开始) · [文档中心](docs/README.zh-CN.md) · [配置参考](docs/configuration.zh-CN.md) · [支持者与赞助](#支持者与赞助)
 
 <p align="center">
-  <img src="assets/screenshots/dashboard-frappe-top.png" alt="Navidrome Stat 播放统计仪表盘：正在播放、总览、客户端与转码图表">
+  <img src="assets/screenshots/dashboard-frappe-top.png" alt="Navidrome Stat 仪表盘：正在播放、总览指标、热门艺人/专辑/曲目排行与客户端统计">
 </p>
 
-## 功能
+## 核心特性
 
-- 汇总一台或多台 Navidrome 服务器的正在播放、收听时长、客户端分布、转码情况与可检索逐条记录，支持按日期、服务器与用户筛选（[使用指南](docs/usage.zh-CN.md)）。
-- 查看艺人、专辑与曲目排行，每日与小时趋势、星期 × 小时热力图、实体详情及环比变化（[关联图表说明（英文）](docs/data-relations.md)）。
-- 生成月度与年度收听回顾，涵盖连续收听天数、热门榜单、常听时段、久别重听专辑、增长最快艺人与首次记录曲目（[使用指南](docs/usage.zh-CN.md)）。
-- 支持合并或拆分合作艺人归属，同时保持总体播放统计口径一致（[艺人归属说明（英文）](docs/artist-attribution.md)）。
-- 提供管理员与只读查看者 token、服务器/用户范围限制、自动保留期清理，以及按用户导出、导入和删除 JSON 数据（[配置参考](docs/configuration.zh-CN.md) · [隐私说明（英文）](docs/privacy.md)）。
-- 内置八种界面语言与 18 套深浅色主题（9 套配色家族 + 自定义配色），前端资源纯本地分发、全程零遥测，可选 ListenBrainz 兼容推送采集（[采集与统计口径](docs/collection.zh-CN.md)）。
+- **音乐优先仪表盘与全实体下钻**：汇总实时正在播放、核心总览指标，并排展示**热门艺人**、**热门专辑**与**热门曲目**；点击艺人、专辑、曲目（支持一键跳转所属艺人/专辑）或客户端均可打开带范围的详情抽屉（[使用指南](docs/usage.zh-CN.md)）。
+- **全时区时间趋势与交叉分析**：SQLite 原生全 IANA 时区聚合小时、每日与周时热力图，并提供艺人、专辑与客户端维度的随时间趋势、时段分布与环比对比（[交叉分析与详情视图](docs/data-relations.zh-CN.md)）。
+- **收听回顾与离线分享海报**：支持按自然月或自然年回顾，内置服务器/用户筛选、次数/时长切换、连续天数、首次记录、重听专辑、增长最快艺人，以及纯浏览器本地渲染的 `1080×1350` PNG 分享海报（[使用指南](docs/usage.zh-CN.md)）。
+- **精准采集与合作艺人归属**：借助 OpenSubsonic `playbackReport` 精准拆分单曲循环，支持合作艺人合并或分别计数（[艺人归属](docs/artist-attribution.zh-CN.md)），并内置多用户 ListenBrainz 推送与实时 `playing_now`（[采集与统计口径](docs/collection.zh-CN.md)）。
+- **隐私安全与零停机运维**：可过期可撤销会话与 CSRF 防护、可限定范围的托管只读令牌、1–3,650 天自动保留策略、按用户 JSON 导出/导入/删除、零停机在线 `.tar.gz` 热备份及 Web 在线补齐艺人（[隐私与数据安全](docs/privacy.zh-CN.md) · [运维指南](docs/operations.zh-CN.md)）。
+- **100% 本地分发与高度定制**：8 种按需懒加载界面语言、18 套深浅色预设主题（9 套配色家族 + 自定义色值），全程零公网 CDN、零遥测。
 
 <details>
 <summary>更多界面截图（合成示例数据）</summary>
@@ -38,17 +39,23 @@
 
 | | |
 | --- | --- |
-| <img src="assets/screenshots/dashboard-frappe-charts.png" alt="小时、每日与星期 × 小时图表"> | <img src="assets/screenshots/data-relations.png" alt="艺人趋势、时段分布与周期对比"> |
-| <img src="assets/screenshots/dashboard-frappe-rankings.png" alt="热门艺人、专辑与服务器统计"> | <img src="assets/screenshots/client-detail.png" alt="客户端详情、收听趋势与热门歌曲"> |
-| <img src="assets/screenshots/theme-settings.png" alt="主题模式、调色板与自定义颜色"> | |
+| <img src="assets/screenshots/listening-review.png" alt="年度收听回顾：核心统计、月度与时段分布、热门榜单及回顾亮点"> | <img src="assets/screenshots/review-share-card.png" alt="纯本地生成的 1080×1350 收听回顾 PNG 分享海报"> |
+| <img src="assets/screenshots/dashboard-frappe-rankings.png" alt="服务器来源分布与带封面的最近播放记录表"> | <img src="assets/screenshots/dashboard-frappe-charts.png" alt="客户端、转码、播放时段分布、每日趋势与周时热力图"> |
+| <img src="assets/screenshots/data-relations.png" alt="交叉分析：随时间变化、一天中的分布与上周期对比"> | <img src="assets/screenshots/client-detail.png" alt="实体详情抽屉：趋势图、排名变化、热门曲目与最近播放"> |
+| <img src="assets/screenshots/theme-settings.png" alt="主题模式、配色家族与高级自定义颜色"> | |
 
 </details>
 
 ## 快速开始
 
-镜像：[`stepaniah/navidrome-statistic`](https://hub.docker.com/r/stepaniah/navidrome-statistic)（`linux/amd64`、`linux/arm64`）。`latest` 标签跟随稳定版更新；如需固定版本，可改为已发布的[版本标签](https://github.com/StepaniaH/navidrome-stat/releases)或镜像摘要。
+多架构（`linux/amd64`、`linux/arm64`）容器镜像同步发布至两大仓库：
 
-在新建目录中创建 `.env`，填入 Navidrome 账号与足够长的随机管理员 token：
+- **Docker Hub**：[`stepaniah/navidrome-statistic`](https://hub.docker.com/r/stepaniah/navidrome-statistic)
+- **GitHub Container Registry (GHCR)**：[`ghcr.io/stepaniah/navidrome-stat`](https://github.com/StepaniaH/navidrome-stat/pkgs/container/navidrome-stat)
+
+`latest` 跟随稳定版更新；如需固定版本，可使用具体[版本标签](https://github.com/StepaniaH/navidrome-stat/releases)或镜像摘要。
+
+新建目录并创建 `.env`，填入 Navidrome 账户与足够长的随机管理员令牌：
 
 ```dotenv
 NAVIDROME_URL=https://navidrome.example.invalid
@@ -63,6 +70,7 @@ STATS_API_TOKEN=replace-with-a-long-random-token
 services:
   navidrome-stat:
     image: stepaniah/navidrome-statistic:latest
+    # 或使用 GHCR 镜像：ghcr.io/stepaniah/navidrome-stat:latest
     container_name: navidrome-stat
     restart: unless-stopped
     ports:
@@ -84,35 +92,38 @@ volumes:
 docker compose up -d
 ```
 
-打开 `http://localhost:39421` 并使用 `STATS_API_TOKEN` 登录。更多服务器可在**设置 > 连接**中添加（一旦存在已保存连接，应用将使用保存列表替代环境变量回退连接）。
+访问 `http://localhost:39421` 并使用 `STATS_API_TOKEN` 登录。可在**设置 > 连接**中添加更多服务器（存在已保存服务器后，将自动接管环境变量回退配置）。若挂载宿主机目录，可省略 `user:` 并通过 `PUID`/`PGID` 自动对齐 `/data` 权限。
 
-每组采集源请仅运行单实例、单 worker。统计基于部署后上报到 Navidrome 的播放活动；远程访问请配置 HTTPS 反向代理（[部署指南](docs/deployment.zh-CN.md) · [采集与统计口径](docs/collection.zh-CN.md)）。
+每组数据源仅运行单实例，SQLite 请存放于本机存储，远程访问请前置 HTTPS 反向代理（[部署指南](docs/deployment.zh-CN.md) · [采集与统计口径](docs/collection.zh-CN.md)）。
 
 ### Unraid
 
-已上架 [Unraid Community Applications](https://ca.unraid.net/apps/navidrome-stat-0xfttrp0mywwfl)（在 **Apps（应用）** 中搜索 `navidrome-stat`，安装 **StepaniaH's Repository** 条目）。存储路径、token 与升级方法见 [Unraid 安装指南](docs/unraid.zh-CN.md)。
+已上架 [Unraid Community Applications](https://ca.unraid.net/apps/navidrome-stat-0xfttrp0mywwfl)（在 **Apps（应用）** 中搜索 `navidrome-stat` → **StepaniaH's Repository**）。`PUID`/`PGID`、存储路径、令牌与升级步骤见 [Unraid 安装指南](docs/unraid.zh-CN.md)。
 
 ## 文档
 
-查看完整[文档中心](docs/README.zh-CN.md)，或直接跳转至对应指南：
+查看完整[文档中心](docs/README.zh-CN.md)，或直接阅读对应指南：
 
 | 主题 | 文档 |
-|------|------|
-| 部署与运维 | [部署指南](docs/deployment.zh-CN.md) · [Unraid 安装指南](docs/unraid.zh-CN.md) · [配置参考](docs/configuration.zh-CN.md) · [运维与备份](docs/operations.zh-CN.md) |
-| 统计与口径 | [使用指南](docs/usage.zh-CN.md) · [采集与统计口径](docs/collection.zh-CN.md) · [艺人归属（英文）](docs/artist-attribution.md) · [关联图表（英文）](docs/data-relations.md) |
-| 兼容与多语言 | [兼容性说明（英文）](docs/compat.md) · [多语言贡献（英文）](docs/translations.md) |
-| 安全与协作 | [隐私说明（英文）](docs/privacy.md) · [安全政策（英文）](SECURITY.md) · [贡献指南（英文）](CONTRIBUTING.md) · [GitHub Issues](https://github.com/StepaniaH/navidrome-stat/issues) |
+| --- | --- |
+| 部署与运维 | [部署指南](docs/deployment.zh-CN.md) · [Unraid 安装指南](docs/unraid.zh-CN.md) · [配置参考](docs/configuration.zh-CN.md) · [运维指南](docs/operations.zh-CN.md) |
+| 统计与口径 | [使用指南](docs/usage.zh-CN.md) · [采集与统计口径](docs/collection.zh-CN.md) · [艺人归属](docs/artist-attribution.zh-CN.md) · [交叉分析与详情视图](docs/data-relations.zh-CN.md) |
+| 兼容与多语言 | [兼容性政策（英文）](docs/compat.md) · [多语言贡献（英文）](docs/translations.md) |
+| 安全与协作 | [隐私与数据安全](docs/privacy.zh-CN.md) · [安全政策（英文）](SECURITY.md) · [贡献指南（英文）](CONTRIBUTING.md) · [GitHub Issues](https://github.com/StepaniaH/navidrome-stat/issues) |
 
-## 赞助商
+## 支持者与赞助
 
-<sub>欢迎团队或独立开发者赞助 Navidrome Stat 并在此展示你的产品或服务：<a href="mailto:StepaniaH0907@gmail.com?subject=Sponsoring%20Navidrome%20Stat">成为赞助商</a>。</sub>
+衷心感谢来自**捷克**的首位海外支持者——这份跨越国界的认可直接促成并推动了整个 `v0.10.0` 的全面打磨与升级！
 
-## 支持 Navidrome Stat
+Navidrome Stat 的全部功能永久保持 MIT 开源、无功能锁、零遥测。如果它让你的自托管音乐库更有乐趣，你可以通过以下方式支持独立维护：
 
-Navidrome Stat 的全部功能永久保持 MIT 开源、无功能锁、零遥测。如果它让你的音乐库体验更加完整，欢迎通过可选的一次性离线[支持者密钥（Supporter Key）](https://navidrome-stat.stepaniah.me/?lang=zh-CN#support)支持独立维护——密钥纯本地 Ed25519 离线验签、零出站请求，点亮后将在全部 18 套内置主题与自定义主色中呈现专属质感的立体黑胶铭牌与徽章；也可以通过 [Ko-fi](https://ko-fi.com/stepaniah) 请作者喝杯咖啡。
+- 可选的一次性离线[**支持者密钥（Supporter Key，`NS1.…`）**](https://navidrome-stat.stepaniah.me/?lang=zh-CN#support)：纯本地 Ed25519 离线验签、零出站请求，点亮后将在全部 18 套主题与自定义配色中呈现黑胶金唱片典藏铭牌、顶栏徽章与收听回顾纪念封章。
+- 在 [**Ko-fi**](https://ko-fi.com/stepaniah) 请作者喝杯咖啡。
+
+如果你希望在自愿展示的**社区支持者致谢墙**留下自己的代号或主页，或希望以团队/产品身份赞助 Navidrome Stat，欢迎随时来信：<a href="mailto:StepaniaH0907@gmail.com?subject=Supporting%20Navidrome%20Stat">StepaniaH0907@gmail.com</a>。
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 StepaniaH。随应用分发的 Tailwind CSS 与 Apache ECharts 在 `src/static/vendor/` 中保留各自的许可证和声明。
+[MIT](LICENSE) © 2026 StepaniaH。随应用分发的 Tailwind CSS 与 Apache ECharts 在 `src/static/vendor/` 中保留各自的许可证与声明。
 
-[项目官网](https://navidrome-stat.stepaniah.me/zh/) · [变更记录](CHANGELOG.md) · [安全政策（英文）](SECURITY.md) · [贡献指南（英文）](CONTRIBUTING.md) · [支持项目](https://navidrome-stat.stepaniah.me/?lang=zh-CN#support) · [Ko-fi](https://ko-fi.com/stepaniah)
+[项目官网](https://navidrome-stat.stepaniah.me/?lang=zh-CN) · [变更记录](CHANGELOG.md) · [安全政策（英文）](SECURITY.md) · [贡献指南（英文）](CONTRIBUTING.md) · [支持项目](https://navidrome-stat.stepaniah.me/?lang=zh-CN#support) · [Ko-fi](https://ko-fi.com/stepaniah)

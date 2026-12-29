@@ -4,6 +4,9 @@ import sys
 from pathlib import Path
 
 IGNORED_DIRECTORIES = {
+    ".artideck",
+    ".claude",
+    ".gemini",
     ".git",
     ".local",
     ".venv",
@@ -16,7 +19,7 @@ IGNORED_DIRECTORIES = {
 def main() -> int:
     root = Path.cwd()
     missing = []
-    pattern = re.compile(r"(?<!!)\[[^]]+\]\(([^)]+)\)")
+    pattern = re.compile(r"!?\[[^]]*\]\(([^)]+)\)")
     for document in sorted(root.rglob("*.md")):
         if any(part in IGNORED_DIRECTORIES for part in document.parts):
             continue

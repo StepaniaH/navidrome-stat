@@ -2,34 +2,43 @@
 
 [English](collection.md) · [文档目录](README.zh-CN.md)
 
-默认通过 Navidrome 的 `getNowPlaying` API 采集客户端上报的播放活动。统计取决于服务器收到的上报；离线播放或未上报的活动可能无法记录。每组来源只运行一个采集实例。
+默认情况下，Navidrome Stat 通过轮询 Navidrome 的 `getNowPlaying` 接口收集客户端上报的播放活动。覆盖范围取决于播放器是否向 Navidrome 上报状态，离线播放或未上报的播放不会进入轮询。每组数据源请仅运行一个采集实例。
 
-## 播放计数方式
+## 播放与单曲循环计数方式
 
-当累计有效播放时长达到 `PLAY_THRESHOLD_SEC` 时，一首曲目计为一次播放。暂停或暂时消失的时间不计入时长；超过有效推断上限（`MAX_INFERRED_INTERVAL_SEC` 与两倍 `POLL_INTERVAL` 中的较大值）的间隔视为未观察缺口，不增加收听时长，并把保存时长标记为下限。达到阈值时会创建检查点，之后的检查点与会话结算只更新同一条数据库记录，不会重复增加播放次数。
+单首曲目的累计有效播放时长达到 `PLAY_THRESHOLD_SEC`（默认 `30` 秒）时计为一次播放，暂停或暂时消失的时间不计入时长。两次成功活跃轮询之间如果间隔超过有效推断上限（`MAX_INFERRED_INTERVAL_SEC` 与 `2 × POLL_INTERVAL` 中的较大值），该空窗不计入时长，并把保存时长标记为下限。达到阈值后会写入持久化检查点，后续检查点与会话结算只更新同一条记录，不会重复计数。
 
-服务器声明支持 OpenSubsonic `playbackReport` 扩展时，媒体位置和播放状态可提高时长统计质量；其他服务器继续使用常规轮询。未达到播放阈值便结束的会话会单独记录为播放尝试。
+当服务器声明支持 OpenSubsonic `playbackReport` 扩展时，播放位置与终态（`stopped`/`expired`）可提升时长精度，并在曲目停止后立即结算。
 
-“最近播放”中的信息按钮会显示这类短会话占已追踪播放尝试的比例。安装前回填和原生历史导入不属于应用采集的实时会话，因此不进入该比例；从 Navidrome Stat 隐私归档恢复的记录则保留原有的计数属性。
+**单曲循环计数**：在支持 `playbackReport` 时，若正在播放的曲目已达到播放阈值、随后播放进度回绕到曲目开头附近（单曲循环），会话追踪器会自动结算上一遍播放并立即开启新会话，不再把连续单曲循环合并为一次播放。
+
+未达到 `PLAY_THRESHOLD_SEC` 即结束的会话会单独记录为短播放尝试，并汇总在“最近播放”的信息弹窗中（安装前回填与原生历史导入不属于实时采集会话，不计入该比例）。
 
 ## 合作艺人
 
-采集器会保存 Navidrome 返回的独立艺人名单及 ID。`getNowPlaying` 缺少名单时，会通过 `getSong` 补查，并按来源缓存结果；查询失败或详情仍缺少名单时，播放采集继续运行。后续收到有效名单会更新同一条会话，不增加播放次数。ListenBrainz 接收器也会保留提交的 `additional_info.artist_names`，并在可对应时保存 `artist_mbids`。
+采集器会保存 OpenSubsonic 返回的结构化 `artists` 数组（含名称与 ID）。若 `getNowPlaying` 缺少该列表，会调用 `getSong` 补查并按来源缓存在内存中，不阻塞播放采集。ListenBrainz 接收器会优先读取 `additional_info.artist_names`（长度一致时配对 `artist_mbids`），缺失时回退读取负载中的 `track_metadata.mbid_mapping.artists`。
 
-在“设置 > 偏好设置 > 合作歌手”中选择“分别显示”，即可把一次播放分别归到名单中的每位艺人。全局播放次数和收听时长仍只计算一次，历史列表继续显示完整署名。服务无法仅凭 `with` 或 `•` 等文字可靠推断缺失名单，需要 Navidrome 提供对应资料。详见[艺人归属（英文）](artist-attribution.md)和[补齐旧记录的艺人名单](operations.zh-CN.md#补齐艺人名单)。
+在**设置 > 偏好 > 合作艺人**中选择**分别显示**即可为每位合作艺人各计一次播放，同时保持全局播放次数与总时长不变。详见[艺人归属](artist-attribution.zh-CN.md)与[补齐艺人名单](operations.zh-CN.md#补齐艺人名单)。
 
 ## 恢复安装前的收听历史
 
-可选：在已保存的服务器连接上填写一个 Navidrome 智能播放列表（`.nsp`，如「最近播放」）。服务会通过公开的 `getPlaylist` API 定期读取它，并按每首曲目的最后播放时间导入一条记录，其实际收听时长与转码状态保持未知。重复运行绝不产生重复行，实时轮询已覆盖的收听会被跳过，且只导入安装前真实发生过的播放——playCount 暗示的更早次数不会被虚构。到设置页对相应连接填写播放列表 ID 即可启用。
+可在已保存服务器上可选填写一个 Navidrome 智能播放列表 ID（`.nsp`，如“最近播放”）。服务按 `BACKFILL_INTERVAL_SEC` 周期调用 `getPlaylist`，按曲目的最后播放时间导入一条历史记录（收听时长与转码状态保持未知）。重复运行幂等无重复，已被实时轮询覆盖的区间（减去 `BACKFILL_CUTOFF_MARGIN_SEC`）会自动跳过，绝不虚构历史播放次数。
 
-## 从 Navidrome 推送采集
+## 实验性 `getSongHistory` 导入器
 
-要采集 Navidrome 发出的 scrobble，请设置 `LISTENBRAINZ_INGEST_TOKEN` 与 `LISTENBRAINZ_INGEST_USERNAME`，重启 Navidrome Stat，再把 Navidrome 的 [`ListenBrainz.BaseURL`](https://www.navidrome.org/docs/usage/features/scrobbling/)（或 `ND_LISTENBRAINZ_BASEURL`）指向 `http://navidrome-stat:39421/1/`，并在该 Navidrome 用户的 ListenBrainz 设置中填入采集 token。请求使用标准的 `Authorization: Token` 请求头认证。接收器保存 `single` 与 `import` 提交；`playing_now` 只校验、不保存。
+针对 Navidrome 提案接口 `getSongHistory`（[PR #5650](https://github.com/navidrome/navidrome/pull/5650)）的启动能力探测与原生导入默认由 `SONG_HISTORY_ENABLED=false` 关闭，避免向标准 Navidrome 服务器发出无效探测。仅在运行包含该接口的 Navidrome 构建时开启 `SONG_HISTORY_ENABLED=true`（可通过 `SONG_HISTORY_PAGE_SIZE` 与 `SONG_HISTORY_MAX_EVENTS_PER_RUN` 调整分页与单次上限）。
 
-完全相同的重试会按来源、用户名、时间戳、录音与发行标识去重。轮询、播放列表回填、历史导入和该接口收到的记录彼此独立。同一用户不应同时启用多种实时采集方式，除非预期得到多份记录。
+## 通过 ListenBrainz 推送采集
 
-## 时长如何显示
+配置 `LISTENBRAINZ_INGEST_TOKEN`（须与仪表盘令牌不同），将 Navidrome 的 [`ListenBrainz.BaseURL`](https://www.navidrome.org/docs/usage/features/scrobbling/)（或 `ND_LISTENBRAINZ_BASEURL`）指向 `http://navidrome-stat:39421/1/`，并在 Navidrome 用户的 ListenBrainz 设置中填入该令牌：
 
-详情中的 `≈` 表示估算时长，`≥` 表示目前只能确认的下限，`—` 表示未记录时长。仪表盘和收听回顾的总量直接显示已保存的时长。没有时长的导入记录仍计入播放次数，不增加收听时长。
+- **多用户与单用户模式**：留空 `LISTENBRAINZ_INGEST_USERNAME` 时，按每条提交自带的 `user_name` 归属（支持多用户推送）；设置 `LISTENBRAINZ_INGEST_USERNAME` 则统一写入或覆盖为该用户名。
+- **持久收听（`single`、`import`）**：按来源、用户名、时间戳、录音与发行标识对完全相同的重试自动去重；提交包含 `additional_info.duration_ms` 或 `duration` 时记为已上报时长，并提取 `additional_info.artist_names`（或回退 `mbid_mapping.artists`）；转码状态保持未知。
+- **实时 `playing_now`**：缓存在带容量上限和 TTL 的内存中以驱动仪表盘“正在播放”，收到对应 `single` 提交或到期后自动清除，绝不写入 `play_history`。
+- **封面回退**：若同时配置了单个 Navidrome 连接，ListenBrainz 专辑条目会自动借用该连接解析封面。
 
-安装前回填只能补回上游实际提供的记录，无法还原完整历史。`getSongHistory` 适配器属于实验功能，仅在服务器声明支持相应接口时尝试导入；普通部署不应依赖它。
+轮询、智能播放列表回填、原生历史导入与 ListenBrainz 推送彼此独立，跨方式不会自动去重；除非有意保留两份记录，否则不要为同一用户同时开启实时轮询与 ListenBrainz 推送。
+
+## 时长显示口径
+
+在详情抽屉与 `/history` 中，直接上报时长无前缀，`≈` 表示轮询估算，`≥` 表示已确认下限，`—` 表示未记录时长。缺失时长的记录仍计入播放次数，对收听时长贡献为 0 秒。

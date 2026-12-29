@@ -2,6 +2,8 @@
 <CommunityApplications>
   <Profile>Navidrome Stat collects listening activity from Navidrome and provides playback history, listening charts, and monthly and yearly reviews. This repository contains the application, its Unraid Docker template, documentation, and issue tracker.</Profile>
   <Icon>https://raw.githubusercontent.com/StepaniaH/navidrome-stat/main/assets/icon.svg</Icon>
-  <WebPage>https://github.com/StepaniaH/navidrome-stat</WebPage>
+  <WebPage>https://navidrome-stat.stepaniah.me</WebPage>
   <Forum>https://github.com/StepaniaH/navidrome-stat/issues</Forum>
+  <DonateText>Support Navidrome Stat</DonateText>
+  <DonateLink>https://navidrome-stat.stepaniah.me/#support</DonateLink>
 </CommunityApplications>

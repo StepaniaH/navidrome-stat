@@ -4,18 +4,18 @@
 
 ## 安装与运行
 
-- [Docker 部署](deployment.zh-CN.md)：安装发布镜像、连接服务器、持久化数据。
-- [Unraid 安装](unraid.zh-CN.md)：安装 Docker Manager 模板、准备 appdata、更新容器。
-- [配置参考](configuration.zh-CN.md)：环境变量、默认值与访问 token。
-- [运维指南](operations.zh-CN.md)：更新、备份、恢复与故障排查。
+- [Docker 部署](deployment.zh-CN.md)：从 Docker Hub 或 GHCR 部署镜像、连接服务器与持久化数据。
+- [Unraid 安装](unraid.zh-CN.md)：安装 Docker Manager 模板、配置 `PUID`/`PGID` 与访问令牌，以及升级回滚。
+- [配置参考](configuration.zh-CN.md)：环境变量、默认值、取值范围与访问控制。
+- [运维指南](operations.zh-CN.md)：日志、零停机在线热备份、离线卷恢复、补齐艺人元数据与故障排查。
 
 ## 查看与管理收听数据
 
-- [使用指南](usage.zh-CN.md)：筛选、排行、详情、收听回顾与外观。
-- [采集与统计口径](collection.zh-CN.md)：播放阈值、时长质量、历史回填与 ListenBrainz 采集。
-- [艺人归属（英文）](artist-attribution.md)：合作艺人的合并与分别计数。
-- [图表与详情（英文）](data-relations.md)：分组、对比周期与统计范围。
-- [隐私说明（英文）](privacy.md)：数据存储、保留期、归档、凭据与浏览器行为。
+- [使用指南](usage.zh-CN.md)：筛选、音乐优先榜单、实体详情抽屉、收听回顾、离线分享海报与主题外观。
+- [采集与统计口径](collection.zh-CN.md)：播放阈值、单曲循环计数、时长质量、历史回填与 ListenBrainz 推送采集。
+- [艺人归属](artist-attribution.zh-CN.md)：合作艺人的合并与分别计数规则。
+- [交叉分析与详情视图](data-relations.zh-CN.md)：交叉分析分组、周期对比与详情抽屉联动。
+- [隐私与数据安全](privacy.zh-CN.md)：存储数据、保留期、托管只读令牌、会话安全、在线备份与浏览器行为。
 
 ## 项目参考
 

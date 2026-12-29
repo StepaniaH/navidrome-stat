@@ -8,31 +8,44 @@
 docker compose logs -f --tail=100 navidrome-stat
 ```
 
-The published container disables request access logs so dashboard filters, usernames, source identifiers, and shareable artist or album detail names in application URLs are not written to container logs. Application logs also avoid playback metadata and upstream request URLs. Custom application servers, reverse proxies, and Navidrome may have their own access logs, so review their logging configuration before sharing logs.
+The published container disables Uvicorn request access logs so dashboard filters, usernames, source identifiers, and shareable detail URLs are not written to container stdout. Application logs also omit playback metadata and upstream request URLs. Review access logging on any reverse proxy or Navidrome instance before sharing logs.
 
 ## Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |
-| `/health` is healthy but `/health/ready` is degraded or not ready | Inspect the database, collector, upstream, and persistence checks in `/health/ready`. Confirm that at least one complete connection is enabled, the data directory is writable, and the container can reach Navidrome. |
-| A saved connection does not collect playback | Open **Settings > Connections** and follow the diagnosis for authentication, TLS, timeout, network, or collector failures. Confirm the connection is enabled, then inspect `docker compose logs` if the issue remains. |
-| Login repeats or API requests return `401`/`403` | Enter the current administrator or viewer token. A `403` for settings or a different server/user is expected for viewers. Behind HTTPS, set `SESSION_COOKIE_SECURE=true`; leave it `false` over plain HTTP. |
-| SQLite cannot be opened or written | Confirm that `DATABASE_URL` points inside the mounted data volume and that UID and GID `1000:1000` can write the directory and database files. |
+| `/health` is healthy but `/health/ready` is degraded or not ready | Inspect the database, collector, upstream, and persistence checks in `/health/ready`. Confirm at least one enabled connection is configured, `/data` is writable, and the container can reach Navidrome. |
+| A saved connection does not collect playback | Open **Settings > Connections** and inspect the diagnostic category (authentication, TLS, timeout, network, or collector). Confirm the connection is enabled, then check `docker compose logs`. |
+| Login repeats or API requests return `401`/`403` | Enter the active administrator token, static viewer token, or managed viewer token. `403` on settings or out-of-scope server/user filters is expected for viewers. Behind HTTPS, set `SESSION_COOKIE_SECURE=true` (keep `false` on plain HTTP). Cross-site cookie mutations are rejected by CSRF `Origin`/`Sec-Fetch-Site` checks. |
+| SQLite cannot be opened or written | Confirm `DATABASE_URL` points inside the mounted `/data` volume and that the container user (`1000:1000` or your `PUID:PGID`) can write `/data`. |
 
 ## Update
 
-Back up the data volume and review the [changelog](../CHANGELOG.md) before updating. With `latest`, `docker compose pull` fetches the newest stable release; for a pinned deployment, update the image tag in `compose.yaml` to the desired release first:
+Back up your data and read the [changelog](../CHANGELOG.md) before upgrading. With `latest`, pull and recreate:
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
 
+For a pinned deployment, update the tag in `compose.yaml` (on either `stepaniah/navidrome-statistic` or `ghcr.io/stepaniah/navidrome-stat`) before running `docker compose pull && docker compose up -d`.
+
 ## Backup and restore
 
-The data volume contains listening history and the credential key file and may contain saved Navidrome credentials. Treat backups as sensitive.
+SQLite files, `secret.key`, and backup archives contain listening history and encrypted credentials. Store them securely.
 
-Stop the service and archive the complete data volume so the database and its matching `secret.key` stay together:
+### Online hot backup (zero downtime)
+
+Administrators can download a consistent WAL-safe SQLite snapshot archive (`.tar.gz`) without stopping collection:
+
+- **Web UI**: Open **Settings > Privacy > Online backup** and click **Download backup (.tar.gz)**.
+- **API**: `GET /api/privacy/backup?include_secret_key=false` (set `include_secret_key=true` to bundle `secret.key`).
+
+Each archive contains `navidrome_stats.db`, a `manifest.json` recording the application and schema versions, and optionally `secret.key` (omitted by default). Only enable `include_secret_key=true` when saving the archive to an encrypted or tightly restricted backup location.
+
+### Offline volume backup
+
+To archive the entire `/data` volume (database, WAL files, `secret.key`, and cache) cleanly offline:
 
 ```bash
 mkdir -p backups
@@ -45,15 +58,13 @@ docker run --rm \
 docker compose start navidrome-stat
 ```
 
-Before relying on a backup, extract it outside the production volume and run SQLite's integrity check against the restored copy:
+### Verify and restore a backup
+
+Extract the archive outside production and verify SQLite integrity before restoring:
 
 ```bash
 mkdir -p restore-test
-docker run --rm \
-  -v "$PWD/backups:/backup:ro" \
-  -v "$PWD/restore-test:/restore" \
-  alpine:3.20 \
-  tar -C /restore -xzf /backup/navidrome-stat-data.tar.gz
+tar -C restore-test -xzf backups/navidrome-stat-data.tar.gz
 test -f restore-test/navidrome_stats.db
 test -f restore-test/secret.key || echo "No credential key in this archive"
 docker compose run --rm --no-deps \
@@ -63,50 +74,41 @@ docker compose run --rm --no-deps \
   python -c "import sqlite3; db = sqlite3.connect('file:/restore/navidrome_stats.db?mode=ro', uri=True); result = db.execute('PRAGMA integrity_check').fetchone()[0]; assert result == 'ok', result; print(result)"
 ```
 
-To restore production, stop the service, preserve the current volume, extract the verified archive into an empty replacement volume, and ensure UID and GID `1000:1000` can write the restored files. Start the matching application version, verify `/health/ready`, and test a saved connection. If the archive has no `secret.key`, re-enter saved passwords in Settings. Never merge an archive into a running or non-empty data volume.
+To restore production, stop the service, preserve the existing volume, extract the verified archive into an empty replacement volume, and verify ownership (`1000:1000` or your `PUID:PGID`). Start the matching or newer application version, verify `/health/ready`, and test a saved connection. If the archive omitted `secret.key`, re-enter saved server passwords under **Settings > Connections**. Never extract an archive over a running or non-empty data volume.
 
 ## Fill missing artist metadata
 
-Older polling, playlist, native-history, and short-play records may have a Navidrome track ID but no separate artist list. The maintenance command queries `getSong` for one source and fills only missing lists. Existing credits, full display names, record IDs, timestamps, play counts, and durations are preserved. ListenBrainz records are excluded because their recording IDs are not Navidrome song IDs.
+Older polling, playlist-backfill, native-history, and short-play records may carry a Navidrome track ID without a structured artist list. Backfilling queries `getSong` for one source and fills only missing lists while preserving existing credits, display names, timestamps, play counts, and durations. ListenBrainz records are excluded because their IDs are not Navidrome track IDs.
 
-Use the saved connection's `source_id` from a source-filtered dashboard URL, or `legacy` for the environment-based connection. The connection must still point to the same music library. Run a preview using the application's environment and database:
+### Online Web backfill (recommended)
 
-```bash
-python -m src.artist_backfill --source-id SOURCE_ID --limit 100
-```
+Open **Settings > Connections** and click **Backfill artists** on the target server (or call `GET /api/servers/{id}/artist-backfill` to count missing rows and `POST /api/servers/{id}/artist-backfill` to preview or apply online). No container restart is required and statistics caches refresh automatically.
 
-In Docker, run the same preview with `docker compose exec navidrome-stat python -m src.artist_backfill --source-id SOURCE_ID --limit 100`.
+### CLI backfill
 
-The JSON output lists proposed credits, affected history and short-play row counts, and the number of unresolved tracks. It contains music metadata and should be treated as listening data. The preview makes no history changes. A missing song, unavailable API, or empty artist list leaves that track unresolved.
-
-After reviewing the preview, [back up the data volume](#backup-and-restore) and stop the application. Apply the same source and page:
+For batched scriptable runs against a saved connection (`source_id` from a server-filtered URL) or `legacy`:
 
 ```bash
-python -m src.artist_backfill --source-id SOURCE_ID --limit 100 --apply
-```
+# Preview only (no writes):
+docker compose exec navidrome-stat \
+  python -m src.artist_backfill --source-id SOURCE_ID --limit 100
 
-For Docker, stop the service and use a one-off container sharing its configured volume:
-
-```bash
+# Back up, stop the container, and apply:
 docker compose stop navidrome-stat
 docker compose run --rm --no-deps navidrome-stat \
   python -m src.artist_backfill --source-id SOURCE_ID --limit 100 --apply
 docker compose start navidrome-stat
 ```
 
-Applying fetches current metadata again; the output includes actual update counts. Restart the application after local execution too, so statistics use fresh caches. Use `--database PATH` to select an existing database explicitly. Each run checks at most `--limit` distinct tracks (default 100, maximum 1000). When `next_after_track_id` is non-null, pass that value with `--after-track-id` for the next page, previewing it before applying. This also advances past unresolved tracks; rerun from the beginning after correcting their upstream tags. Repeated application does not add records or overwrite credits already present.
+Each run inspects up to `--limit` distinct tracks (default `100`, maximum `1000`). When `next_after_track_id` is non-null, pass it via `--after-track-id` to inspect and apply subsequent pages. Re-running never duplicates records or overwrites existing artist lists.
 
 ## Security and privacy
 
-- Without either dashboard token, dashboard data and administrative APIs are anonymous. Use this only on a trusted network.
-- `STATS_API_TOKEN` grants administrator access. `STATS_READ_ONLY_TOKEN` grants statistics, individual listening history, review, and related cover-art access; the backend rejects settings, connection, import, retention, deletion, OpenAPI, protected metrics, and out-of-scope requests.
-- A fixed viewer source/username scope is enforced by the backend. Username-scoped viewers receive server options and cover art only for sources containing that user's history.
-- Administrator, viewer, and ListenBrainz ingestion tokens must use different values.
-- `/health` and `/health/ready` remain public. `/metrics` is public by default unless `STATS_METRICS_AUTH=true` is used with a token.
-- `/metrics` includes polling and persistence health plus Dashboard build/cache, fixed-section query timing and budget violations, SQLite busy retry, import-duration, and cover-art cache metrics.
-- Static dashboard files remain loadable when authentication is enabled; their data requests require authorization.
-- The browser policy restricts scripts and styles to this service, blocks executable inline scripts, embedded objects, and cross-origin form targets, while permitting inline styles used by the bundled pages.
-- Listening records are kept indefinitely by default. Saving a finite 1–360 day policy authorizes automatic cleanup at startup and during background maintenance.
-- Inform affected users before collecting their listening activity and choose an appropriate retention period.
+- Without `STATS_API_TOKEN`, `STATS_READ_ONLY_TOKEN`, or any managed viewer token, dashboard and administrative endpoints are anonymous. Use anonymous mode only on a trusted private network.
+- `STATS_API_TOKEN` grants administrator access. Static (`STATS_READ_ONLY_TOKEN`) and managed (**Settings > Privacy > Read-only viewer tokens**) viewer tokens grant read-only access to statistics, `/history`, `/review`, and related cover art; optional server and username scopes are enforced by the backend.
+- Revoking a managed viewer token invalidates its sessions immediately. Call `POST /api/auth/sessions/revoke` to invalidate all active browser cookies across the instance.
+- Administrator, static viewer, and ListenBrainz ingestion tokens must all use distinct values.
+- `/health` and `/health/ready` are public; `/metrics` is public unless `STATS_METRICS_AUTH=true` is configured.
+- Listening records are kept indefinitely by default. A finite policy of **1–3,650 days** authorizes automatic cleanup at startup and during background maintenance.
 
-See [Privacy](privacy.md) and the [security policy](../SECURITY.md) for details.
+See [privacy](privacy.md) and the [security policy](../SECURITY.md) for full details.

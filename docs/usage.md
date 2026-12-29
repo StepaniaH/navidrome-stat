@@ -2,54 +2,56 @@
 
 [简体中文](usage.zh-CN.md) · [Documentation](README.md)
 
-## Filters and history
+## Filters, Music-First overview, and history
 
-Choose a date range, timezone, server, and user to scope the dashboard. Filters persist in the URL, so reloading or copying a link retains the selected view. A link does not grant access: the recipient still needs the appropriate credential when authentication is configured.
+Choose a date range (7/30/90 days, all history, or custom dates), timezone, server, and user to scope the dashboard. All filters persist in the URL so reloading or sharing keeps the exact view (when authentication is enabled, visitors still need a valid credential).
 
-Time zones use the IANA names a device reports. A few older spellings, such as Europe/Kiev, are still accepted; other unrecognised names are reported as invalid.
+Time zones accept standard IANA names (including legacy aliases such as `Europe/Kiev`). All time-bucket charts—hourly, daily, weekday × hour, cross-analysis, and Listening Review—aggregate directly in SQLite across every IANA timezone, including half-hour/quarter-hour offsets and DST transitions.
 
-Now Playing shows activity reported by Navidrome. History, totals, hourly and daily trends, the weekday × hour heatmap, and rankings use the stored records. History, rankings, and now-playing cards display cover art through the application's authenticated, cached proxy.
+The dashboard puts your music first:
 
-Recent Plays lets you choose visible columns separately for desktop and mobile; the choices stay in the browser. Its information control explains sessions that ended before the play threshold. See [collection and counting](collection.md) for what contributes to play counts and listening time.
+1. **Now Playing**: Live sessions reported by Navidrome polling and ephemeral ListenBrainz `playing_now` updates, with cached cover art.
+2. **Overview KPIs**: Total plays, listening time, unique tracks, active days, daily average, and previous-period percentage comparisons.
+3. **Top Music**: Side-by-side **Top Artists**, **Top Albums** (with artist subtitles), and **Top Tracks** (with artist subtitles), toggled between **Plays** and **Listening time**.
+4. **Clients, transcoding, time trends, and Cross analysis**: Client usage breakdown, direct-play vs transcoded ratio, Playback by Hour, Daily Trend, Weekday × Hour heatmap, Cross analysis, Server Sources, and Recent Plays.
 
-Choose **View all** beside Recent Plays to browse individual listening records. The page inherits the selected date range, timezone, server, and user. Search by track, artist, or album, and use **Load more** for older records. Repeated listens appear as separate rows; new records arriving while you browse do not shift the older pages. Artist and album links open details within the same scope. Unknown durations display as a dash; estimated and lower-bound durations retain their labels.
+**Recent Plays** lets you customize visible columns separately for desktop and mobile (stored locally in the browser). Its info button shows sessions that ended below the counting threshold. Click **View all** to open `/history`, which inherits the dashboard's date, timezone, server, and user filters, supports track/artist/album search with cursor pagination, and links every track, artist, and album straight into its scoped detail view.
 
-The header reports the collection state separately from successful statistics requests. Healthy polling shows live collection; starting, interrupted, disabled, and unconfigured collection have distinct labels. **Receiver enabled** means ListenBrainz ingestion is configured, not that recent submissions have arrived. If polling and ingestion are both enabled, the header warns about possible duplicate counts. Records are not deduplicated across collection methods.
+The header stays quiet during healthy collection and surfaces alerts only when collection is starting, interrupted, disabled, unconfigured, or dual-configured (polling plus ListenBrainz simultaneously).
 
 ## Daily average
 
-Choose **Settings > Preferences > Daily average** to divide plays by calendar days (the default) or active days. Calendar days include days with no recorded plays; active days count only dates with recorded plays. For all history, calendar days cover the inclusive first-to-last recorded date span. For a finite or custom range, they cover the entire selected window, including dates without records. The dashboard labels both modes as a daily average. This browser preference changes display only and does not change stored history or shared URLs; a day without records does not prove that collection was running that day.
+In **Settings > Preferences > Daily average**, choose **Calendar days** (default, includes days without plays across the selected window or first-to-last span) or **Active days** (counts only dates with at least one recorded play). This browser-local setting changes display only and does not alter stored data or shared URLs.
 
-The API returns explicit active-day and calendar-day averages. The existing `average_daily_plays` and `average_daily_listen_sec` fields retain their earlier definitions: active days for finite windows, and the recorded date span for all history.
+## Cross analysis and universal detail drawers
 
-## Rankings, relationships, and details
+The **Cross analysis** section compares top artists, albums, or clients across three views: **Over time**, **Across the day** (four 6-hour dayparts), and **Current vs previous period**, using either plays or listening time.
 
-Artist, album, and track rankings help you find your most-played music. The relationship charts compare top artists, albums, or clients over time, across four dayparts, and against the immediately preceding equal-length period. Switch between play counts and recorded listening time.
+Clicking any **artist**, **album**, **track**, or **client** opens a scoped detail drawer showing totals, average time per play, unique tracks, first and latest plays, prior-period rank change, daily trend chart, top tracks, and recent plays:
 
-Open an artist, album, or client to see scoped totals, average time per play, unique tracks, trends, first and latest plays, top tracks, recent plays, and prior-period ranks. Track rows show play counts and recorded listening time. Artist and album detail links preserve their scope; client details stay on the page and keep client names out of shared URLs.
+- **Track details** display artist and album buttons in the drawer header so you can pivot straight into the parent artist or album in the same scope.
+- **Artist, album, and track** detail drawers update the URL for easy sharing.
+- **Client details** remain in-page via `POST` so client names never enter shared URLs or browser history.
 
-Use **Settings > Preferences > Collaborating artists** to keep collaboration credits combined or count each artist separately. Separate mode credits each artist once per recording while preserving global plays, tracks, and listening time. Artist totals can therefore overlap. Read [artist attribution](artist-attribution.md) and [chart behavior](data-relations.md) for the counting details.
+Use **Settings > Preferences > Collaborating artists** to keep multi-artist credits combined or credit each artist separately. See [artist attribution](artist-attribution.md) and [data relations](data-relations.md).
 
-## Listening Review
+## Listening Review and offline Share Card
 
-Select a calendar month or year to see totals, listening streaks, top lists, time-of-day patterns, and comparisons with the previous period. Month mode shows daily buckets; year mode shows monthly buckets. Charts can display play counts or listening time.
+Open **Listening Review** (`/review`) to explore any calendar **year** or **month** across your recorded history:
 
-The first-recorded list means the track first appears in the stored history during that period; it does not claim that this was your first-ever listen. Review links retain the calendar period, server, user, timezone, and artist-attribution scope.
-
-Review highlights show up to ten first-recorded tracks, up to five albums recorded again after a gap of at least 90 days, and the largest increase in play counts among the current top ten artists. The artist comparison uses the immediately preceding calendar month or year; it is omitted when that period has no records or no artist has a positive increase. These highlights describe saved records, so imports, deletion, retention, and collection gaps can affect them.
+- **Header filters**: Switch between Year and Month mode, pick from dynamically populated `available_years`, and filter by **Server** or **User** directly in the review header.
+- **Metric toggle**: Switch between **Plays** and **Listening time** to update both the distribution charts (monthly/daily, hourly, weekday) and top lists.
+- **Highlights**: Includes up to 10 **New discoveries** (tracks first appearing in stored history during that period), up to 5 **Returning albums** (played again after a gap of 90+ days), and the **Fastest-rising artist** among the current top 10 compared to the prior period.
+- **Offline Share Card**: Click **Share card** to render a crisp `1080×1350` PNG poster locally in your browser using HTML5 `<canvas>`—styled to match your active theme, complete with cover art, 24-hour listening rhythm, and Gold Vinyl seal (when active). Personal details (username, server ID, timezone, and host URL) are hidden by default; check **Include username on card** if you want your username shown. Copy to clipboard or download the PNG directly.
 
 ## Appearance and language
 
-Choose system, light, or dark mode independently of the palette. Nine families—Built-in, Gruvbox, Catppuccin, Solarized, Nord, Dracula, Tokyo Night, Macchiato, and Mocha—each have light and dark variants, for 18 presets in total.
+Choose **System**, **Light**, or **Dark** mode independently of nine palette families (Built-in, Gruvbox, Catppuccin, Solarized, Nord, Dracula, Tokyo Night, Catppuccin Macchiato, and Catppuccin Mocha) for 18 built-in themes. **Advanced theme** supports browser-local overrides of six core colors with live preview, contrast verification, HEX copy, and JSON import/export.
 
-Advanced appearance settings let you adjust six core colors with live preview, contrast checks, HEX copying, and protection for unsaved changes. Import or export one preset's custom colors as JSON. Preferences stay in the browser and apply to the dashboard, Listening Review, settings, and API reference.
-
-The interface supports English, Simplified Chinese, Traditional Chinese, Japanese, German, Spanish, French, and Russian. Community translations may be updated after a feature is released. Messages that have not yet been translated appear in English.
+Eight interface languages are supported and loaded lazily on demand: English, Simplified Chinese, Traditional Chinese, Japanese, German, Spanish, French, and Russian.
 
 ## Connections, access, and data controls
 
-Administrators can add or disable servers in **Settings > Connections** and use the connection diagnosis to investigate authentication, TLS, network, timeout, or collector failures. The saved connection list replaces the environment fallback once any entry exists, even if all entries are disabled.
+Administrators manage Navidrome servers under **Settings > Connections** (including connection diagnostics, smart-playlist pre-install backfill, and online **Backfill artists**).
 
-Administrators can also set retention and export, import, or delete a user's listening data. Records are retained indefinitely by default; a finite policy of 1–360 days enables automatic cleanup. See [privacy](privacy.md) and [operations](operations.md) before changing retention or restoring data.
-
-A read-only viewer can browse the dashboard, individual listening records, and Listening Review but cannot open settings or change data. Operators can restrict that credential to one server, one username, or both through the [configuration variables](configuration.md).
+Under **Settings > Privacy**, administrators can configure automatic retention (**1–3,650 days** or permanent), export/import/delete records per user, download zero-downtime **Online backups** (`.tar.gz`), and create or revoke scoped **Read-only viewer tokens** (when `STATS_API_TOKEN` is set). See [privacy](privacy.md) and [operations](operations.md).

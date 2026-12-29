@@ -4,6 +4,41 @@ All notable user-facing changes are documented in this file. The format follows 
 
 ## [Unreleased]
 
+### Added
+
+- **Top Tracks and Music-First dashboard**: `Top Tracks` joins `Top Artists` and `Top Albums` directly beneath the overview summary cards, with artist subtitles on album and track rows and shared play-count / listening-time sorting.
+- **Track detail drawer with pivots**: Selecting a track from `Top Tracks`, Recent Plays, or `/history` opens a scoped detail drawer with totals, rank change, listening trend, and recent plays, plus direct links to pivot into the track's artist or album detail view.
+- **Listening Review filters, metric toggle, and offline Share Card**: `/review` adds header server and user filters, a `Plays` / `Listening time` toggle across charts and top lists, dynamic `available_years` derived from recorded history, and an offline `1080×1350` HTML5 `<canvas>` PNG Share Card that adapts to the active theme and hides username, server ID, timezone, and host URL by default (with an opt-in checkbox for username only).
+- **Zero-downtime online hot backup**: Download a consistent WAL-safe `.tar.gz` SQLite snapshot archive (optionally including `secret.key`) from **Settings > Privacy > Online backup** or `GET /api/privacy/backup` without stopping collection.
+- **Online Web artist backfill**: Preview and fill missing structured artist credits per server directly from **Settings > Connections > Backfill artists** (`GET`/`POST /api/servers/{id}/artist-backfill`) without restarting the service, alongside the existing CLI tool.
+- **Managed scoped viewer tokens**: Create, list, and revoke SHA-256-hashed read-only viewer tokens (`nsv_…`) with optional server and/or username scope from **Settings > Privacy > Read-only viewer tokens** (`GET`/`POST`/`DELETE /api/auth/viewer-tokens`, requires `STATS_API_TOKEN`).
+- **Multi-user ListenBrainz ingestion and live `playing_now`**: Omitting `LISTENBRAINZ_INGEST_USERNAME` reads per-listen `user_name` from incoming payloads; `playing_now` updates appear in live Now Playing via an in-memory TTL store without persisting to `play_history`; submitted `duration_ms` / `duration` values store reported duration, and `mbid_mapping.artists` acts as a fallback when `artist_names` is absent.
+- **GHCR dual-publishing, `PUID`/`PGID`, and built-in `HEALTHCHECK`**: Container releases now publish to both Docker Hub (`stepaniah/navidrome-statistic`) and GitHub Container Registry (`ghcr.io/stepaniah/navidrome-stat`), include a built-in Docker `HEALTHCHECK`, and support optional `PUID`/`PGID` privilege dropping when started as root.
+- **Full bilingual user guides**: Added Simplified Chinese guides for artist attribution, data relations, and privacy so every user guide has English and Simplified Chinese parity.
+
+### Changed
+
+- **All-timezone 15-minute SQL aggregation engine**: Hourly, daily, weekday×hour, Listening Review, and cross-analysis queries now aggregate directly in SQLite across all IANA timezones (including half-hour/quarter-hour offsets and DST transitions) instead of scanning non-UTC rows into Python, backed by composite schema v15 indexes.
+- **10-year finite retention range**: Automatic retention policies now accept `1–3,650` days (up from `1–360`) with quick presets for 90 days, 1 year, 2 years, and 3 years.
+- **Opt-in experimental `getSongHistory` probing**: Startup capability probing for Navidrome PR #5650 is now gated behind `SONG_HISTORY_ENABLED=false` by default to avoid probing servers that do not expose the endpoint.
+- **Native Tailwind CSS v4 tokens, lazy locales, and GZip**: Migrated dashboard styles to native Tailwind v4 semantic tokens, switched interface locales to on-demand lazy loading, and enabled HTTP GZip compression (`GZipMiddleware`).
+- **ListenBrainz cover art fallback**: ListenBrainz records now fall back to a configured Navidrome connection when resolving album artwork.
+
+### Deprecated
+
+- Marked 12 legacy granular statistics endpoints (`/api/stats/summary`, `/api/stats/players`, `/api/stats/transcoding`, `/api/stats/sources`, `/api/stats/servers`, `/api/stats/hourly`, `/api/stats/heatmap`, `/api/stats/daily`, `/api/stats/top-artists`, `/api/stats/top-albums`, `/api/stats/top-tracks`, and `/api/stats/history`) as `deprecated` in OpenAPI in favor of `/api/stats/dashboard` and `/api/stats/listens`. They remain supported throughout `0.x`.
+
+### Fixed
+
+- **Single-track repeat loop counting**: With OpenSubsonic `playbackReport`, playback wrapping back near track start during a repeat loop now finalizes the finished listen and begins a new session instead of merging consecutive repeats into a single play.
+- **OpenAPI 3.1 `/docs` parameter rendering**: Fixed nullable `anyOf` / `oneOf` parameter types displaying as `value` in `/docs`, and grouped Supporter and ListenBrainz routes under dedicated sections.
+- **Redundant initial dashboard fetch**: Removed a duplicate `/api/stats/dashboard` request on initial page load.
+
+### Security
+
+- **Expiring, revocable `v2` session cookies and CSRF guard**: Browser sessions now use expiring 30-day `v2` signed cookies tied to a revocable database `session_generation` counter (`POST /api/auth/sessions/revoke`) and enforce `Origin` / `Sec-Fetch-Site` validation on cookie-authenticated mutations.
+- **OpenSSL-backed Ed25519 verification**: Replaced the pure-Python Ed25519 verifier for offline Supporter Keys with `cryptography`'s OpenSSL-backed Ed25519 implementation.
+
 ## [0.9.6] - 2026-11-27
 
 ### Added

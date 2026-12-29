@@ -7,29 +7,30 @@
 
 # Navidrome Stat
 
-A self-hosted listening statistics dashboard for Navidrome. It aggregates playback across your Subsonic-compatible clients and servers into local SQLite history, detailed charts, and monthly or yearly reviews.
+A self-hosted listening statistics dashboard for Navidrome. It collects playback across Subsonic-compatible clients and servers into local SQLite history, Music-First rankings, cross-analysis charts, monthly and yearly Listening Reviews, and offline share cards.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.9.6-blue)](https://github.com/StepaniaH/navidrome-stat/releases)
+[![Release](https://img.shields.io/github/v/release/StepaniaH/navidrome-stat)](https://github.com/StepaniaH/navidrome-stat/releases)
+[![Tests](https://github.com/StepaniaH/navidrome-stat/actions/workflows/tests.yml/badge.svg)](https://github.com/StepaniaH/navidrome-stat/actions/workflows/tests.yml)
 [![Docker Pulls](https://img.shields.io/docker/pulls/stepaniah/navidrome-statistic)](https://hub.docker.com/r/stepaniah/navidrome-statistic)
 [![Unraid Community Apps](https://img.shields.io/badge/Unraid-Community_Apps-F15A2C?logo=unraid&logoColor=white)](https://ca.unraid.net/apps/navidrome-stat-0xfttrp0mywwfl)
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[Website](https://navidrome-stat.stepaniah.me) · [Quick start](#quick-start) · [Documentation](docs/README.md) · [Configuration](docs/configuration.md) · [Sponsors](#sponsors) · [Support](#support-navidrome-stat)
+[Website](https://navidrome-stat.stepaniah.me) · [Quick start](#quick-start) · [Documentation](docs/README.md) · [Configuration](docs/configuration.md) · [Supporters & Sponsors](#supporters--sponsors)
 
 <p align="center">
-  <img src="assets/screenshots/dashboard-frappe-top.png" alt="Navidrome Stat dashboard showing now playing, totals, client and transcoding charts">
+  <img src="assets/screenshots/dashboard-frappe-top.png" alt="Navidrome Stat dashboard showing Now Playing, overview totals, Top Artists, Top Albums, Top Tracks, and client charts">
 </p>
 
 ## Features
 
-- Aggregate live Now Playing, listening duration, client usage, transcoding, and searchable individual records across one or more Navidrome servers, filtered by date, server, and user ([using the dashboard](docs/usage.md)).
-- Explore artist, album, and track rankings, daily and hourly trends, weekday-by-hour heatmaps, entity details, and period-over-period comparisons ([data relations](docs/data-relations.md)).
-- Generate monthly and yearly Listening Reviews with streaks, top lists, time-of-day patterns, returning albums, rising artists, and first-recorded tracks ([using the dashboard](docs/usage.md)).
-- Credit collaborating artists together or separately while keeping overall play totals consistent ([artist attribution](docs/artist-attribution.md)).
-- Enforce administrator and read-only viewer tokens with optional server/username scoping, configurable retention policies, and per-user JSON export, import, and deletion ([configuration](docs/configuration.md) · [privacy](docs/privacy.md)).
-- Customize eight UI languages and 18 built-in dark/light themes (9 palette families plus custom color overrides), served 100% locally with zero telemetry and optional ListenBrainz-compatible ingestion ([collection & counting](docs/collection.md)).
+- **Music-First dashboard & universal drill-downs**: Live Now Playing, overview totals, side-by-side **Top Artists**, **Top Albums**, and **Top Tracks**, plus scoped Artist, Album, Track (with Artist/Album pivots), and Client detail drawers ([using the dashboard](docs/usage.md)).
+- **Time patterns & Cross analysis**: All-timezone SQLite aggregation for hourly, daily, and weekday × hour charts, plus trend, daypart, and period-over-period comparisons across artists, albums, and clients ([data relations](docs/data-relations.md)).
+- **Listening Review & offline Share Card**: Calendar month or year reviews with server/user filters, plays/time toggles, streaks, new discoveries, returning albums, fastest-rising artist, and a 100% local `1080×1350` HTML5 `<canvas>` PNG Share Card ([using the dashboard](docs/usage.md)).
+- **Accurate collection & multi-artist attribution**: Tracks single-track repeat loops via OpenSubsonic `playbackReport`, credits collaborating artists together or separately ([artist attribution](docs/artist-attribution.md)), and supports multi-user ListenBrainz push ingestion with live `playing_now` ([collection & counting](docs/collection.md)).
+- **Privacy, access control & zero-downtime ops**: Administrator login with expiring revocable sessions, managed scoped read-only viewer tokens, 1–3,650 day retention policies, per-user JSON export/import/delete, online `.tar.gz` hot backups, and online Web artist backfill ([privacy](docs/privacy.md) · [operations](docs/operations.md)).
+- **100% local & customizable**: 8 on-demand UI languages and 18 built-in dark/light themes (9 palette families plus custom color overrides), served completely locally with zero CDN requests and zero telemetry.
 
 <details>
 <summary>More screenshots (synthetic demo data)</summary>
@@ -38,15 +39,21 @@ A self-hosted listening statistics dashboard for Navidrome. It aggregates playba
 
 | | |
 | --- | --- |
-| <img src="assets/screenshots/dashboard-frappe-charts.png" alt="Hourly, daily, and weekday-by-hour charts"> | <img src="assets/screenshots/data-relations.png" alt="Artist trends, dayparts, and period comparisons"> |
-| <img src="assets/screenshots/dashboard-frappe-rankings.png" alt="Top artists and albums with server totals"> | <img src="assets/screenshots/client-detail.png" alt="Client details with listening trends and top tracks"> |
-| <img src="assets/screenshots/theme-settings.png" alt="Theme modes, palettes, and custom colors"> | |
+| <img src="assets/screenshots/listening-review.png" alt="Yearly Listening Review with KPIs, monthly and hourly charts, top rankings, and highlights"> | <img src="assets/screenshots/review-share-card.png" alt="Offline 1080x1350 Listening Review PNG share card"> |
+| <img src="assets/screenshots/dashboard-frappe-rankings.png" alt="Server Sources breakdown and Recent Plays table with cover art"> | <img src="assets/screenshots/dashboard-frappe-charts.png" alt="Clients, Transcoding, Playback by Hour, Daily Trend, and Weekday by Hour heatmap"> |
+| <img src="assets/screenshots/data-relations.png" alt="Cross analysis over time, across the day, and current vs previous period"> | <img src="assets/screenshots/client-detail.png" alt="Scoped detail drawer with trend chart, rank change, top tracks, and recent plays"> |
+| <img src="assets/screenshots/theme-settings.png" alt="Theme mode cards, palette families, and custom color controls"> | |
 
 </details>
 
 ## Quick start
 
-Image: [`stepaniah/navidrome-statistic`](https://hub.docker.com/r/stepaniah/navidrome-statistic) (`linux/amd64`, `linux/arm64`). The `latest` tag follows stable releases; pin a [release tag](https://github.com/StepaniaH/navidrome-stat/releases) or image digest for reproducible deployments.
+Multi-architecture (`linux/amd64`, `linux/arm64`) images are published to both registries:
+
+- **Docker Hub**: [`stepaniah/navidrome-statistic`](https://hub.docker.com/r/stepaniah/navidrome-statistic)
+- **GitHub Container Registry (GHCR)**: [`ghcr.io/stepaniah/navidrome-stat`](https://github.com/StepaniaH/navidrome-stat/pkgs/container/navidrome-stat)
+
+`latest` follows stable releases; pin a [release tag](https://github.com/StepaniaH/navidrome-stat/releases) or digest for manual upgrades.
 
 Create `.env` with your Navidrome account and a long random administrator token:
 
@@ -63,6 +70,7 @@ Save `compose.yaml` in the same directory:
 services:
   navidrome-stat:
     image: stepaniah/navidrome-statistic:latest
+    # Or mirror from GHCR: ghcr.io/stepaniah/navidrome-stat:latest
     container_name: navidrome-stat
     restart: unless-stopped
     ports:
@@ -84,32 +92,35 @@ volumes:
 docker compose up -d
 ```
 
-Open `http://localhost:39421` and sign in with `STATS_API_TOKEN`. Add additional servers in **Settings > Connections** (once a saved connection exists, the saved list supersedes the environment fallback).
+Open `http://localhost:39421` and sign in with `STATS_API_TOKEN`. Add more servers in **Settings > Connections** (once a saved connection exists, saved servers replace the environment fallback). For host bind mounts, you can omit `user:` and pass `PUID` / `PGID` to align `/data` ownership automatically.
 
-Run a single instance with one worker per set of sources. Recording starts from playback reported to Navidrome after deployment; use an HTTPS reverse proxy for remote access ([deployment](docs/deployment.md) · [collection & counting](docs/collection.md)).
+Run a single instance per set of sources, keep SQLite on local storage, and use an HTTPS reverse proxy for remote access ([deployment](docs/deployment.md) · [collection & counting](docs/collection.md)).
 
 ### Unraid
 
-Install from [Unraid Community Applications](https://ca.unraid.net/apps/navidrome-stat-0xfttrp0mywwfl) (**Apps → search `navidrome-stat` → StepaniaH's Repository**). See the [Unraid guide](docs/unraid.md) for appdata paths, tokens, and upgrades.
+Install from [Unraid Community Applications](https://ca.unraid.net/apps/navidrome-stat-0xfttrp0mywwfl) (**Apps → search `navidrome-stat` → StepaniaH's Repository**). See the [Unraid guide](docs/unraid.md) for `PUID`/`PGID`, appdata paths, tokens, and upgrades.
 
 ## Documentation
 
 Browse the full [Documentation index](docs/README.md) or jump straight to a guide:
 
 | Topic | Guides |
-|-------|--------|
+| --- | --- |
 | Setup & operations | [Deployment](docs/deployment.md) · [Unraid](docs/unraid.md) · [Configuration & env vars](docs/configuration.md) · [Operations & backups](docs/operations.md) |
 | Analytics & counting | [Using the dashboard](docs/usage.md) · [Collection & counting](docs/collection.md) · [Artist attribution](docs/artist-attribution.md) · [Data relations](docs/data-relations.md) |
 | Compatibility & locales | [Compatibility](docs/compat.md) · [Translations](docs/translations.md) |
 | Trust & contributing | [Privacy](docs/privacy.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [GitHub Issues](https://github.com/StepaniaH/navidrome-stat/issues) |
 
-## Sponsors
+## Supporters & Sponsors
 
-<sub>Interested in sponsoring Navidrome Stat and showcasing your product or service here? <a href="mailto:StepaniaH0907@gmail.com?subject=Sponsoring%20Navidrome%20Stat">Become a sponsor</a>.</sub>
+A heartfelt thank-you to our very first international supporter from **Czechia** — your generosity directly inspired and fueled the `v0.10.0` overhaul!
 
-## Support Navidrome Stat
+Every feature in Navidrome Stat stays 100% free and unlocked under MIT with zero telemetry. If Navidrome Stat makes your self-hosted music library more rewarding to explore, you can support independent maintenance with:
 
-Every Navidrome Stat feature stays free and unlocked under MIT with zero telemetry. If it makes your music library more rewarding to explore, you can back independent maintenance with an optional one-time offline [Supporter Key](https://navidrome-stat.stepaniah.me/#support) (verified locally via Ed25519 with zero outbound requests) that lights a collector's pressed vinyl plaque and badge adapted to all 18 built-in and custom themes, or buy a coffee on [Ko-fi](https://ko-fi.com/stepaniah).
+- An optional one-time offline [**Supporter Key** (`NS1.…`)](https://navidrome-stat.stepaniah.me/#support) — verified locally via Ed25519 with zero outbound requests, lighting a collector's Gold Vinyl plaque, header badge, and Listening Review seal across all 18 themes and custom palettes.
+- A tip on [**Ko-fi**](https://ko-fi.com/stepaniah).
+
+Would you like your handle or site credited on an opt-in **Community Supporter Wall**, or are you interested in sponsoring Navidrome Stat as a team or product? Reach out anytime at <a href="mailto:StepaniaH0907@gmail.com?subject=Supporting%20Navidrome%20Stat">StepaniaH0907@gmail.com</a>.
 
 ## License
 

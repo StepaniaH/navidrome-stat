@@ -1,0 +1,83 @@
+name: Bug report
+description: Report a reproducible problem in Navidrome Stat
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing issues before opening a new report.
+        **Privacy check:** Never include real server URLs, usernames, passwords, tokens, cookies, `.env` files, Subsonic authentication query parameters, database files, or personal listening history.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Summarize what went wrong and how it affects your setup.
+      placeholder: Describe the unexpected behavior...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Clear steps to trigger the issue.
+      placeholder: |
+        1. Open...
+        2. Filter by...
+        3. Observe...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Navidrome Stat version or image tag
+      description: Check the dashboard footer or Settings > About (e.g. v0.10.0, latest, or image digest).
+      placeholder: "v0.10.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment method
+      options:
+        - Docker Compose (Docker Hub)
+        - Docker Compose (GHCR)
+        - Unraid Community Applications
+        - Local Python / source checkout
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Navidrome version & browser / OS
+      description: Optional environment details (e.g. Navidrome 0.55.x, Firefox 134 on Linux).
+      placeholder: "Navidrome 0.55.x · Chrome 132"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs or screenshots
+      description: Attach only redacted excerpts. Strip all Subsonic auth URLs (`u=`, `t=`, `s=`), tokens, cookies, server hosts, and personal history.
+      render: shell
+
+  - type: checkboxes
+    id: redaction
+    attributes:
+      label: Privacy confirmation
+      options:
+        - label: I have redacted all server URLs, credentials, tokens, Subsonic auth URLs, and personal listening history.
+          required: true

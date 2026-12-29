@@ -1,85 +1,74 @@
 # Privacy
 
-[Documentation](README.md)
+[简体中文](privacy.zh-CN.md) · [Documentation](README.md)
 
-Navidrome Stat stores listening activity so it can build a shared dashboard across Navidrome servers, clients, and devices. This page describes what the application handles and what operators should protect.
+Navidrome Stat stores listening activity locally in SQLite to build a unified dashboard across your Navidrome servers, clients, and devices. This page documents what is stored, how credentials and sessions are protected, and what stays on the operator's side.
 
 ## Data stored
 
 The SQLite database can contain:
 
 - Navidrome usernames;
-- track, artist, and album IDs, together with titles, artist names, and album names;
+- track, artist, and album IDs alongside titles, artist names, structured artist lists, and album names;
 - client names and transcoding status;
 - playback timestamps and recorded listening duration;
 - Navidrome server identifiers and display names;
 - counted plays and below-threshold playback attempts;
-- retention settings, internal session checkpoints, and stable record identifiers used to make imports idempotent.
+- retention settings, internal session checkpoints, managed viewer token hashes (`SHA-256`) and previews, session generation counters, and stable record identifiers for idempotent imports.
 
-Cover art requested through the application is cached on disk inside the container or host volume, in a size-capped directory. The cache holds only artwork fetched for the dashboard and can be cleared by removing that directory; it is not part of the SQLite database or its backups.
+Cover art fetched through the application is stored in a size-capped disk cache directory inside the data volume. It holds only artwork requested by the dashboard and can be cleared safely at any time; it is excluded from SQLite backups.
 
-These fields can reveal personal listening habits when combined, even when the media metadata is otherwise public.
+Combined together, playback history and metadata reflect personal listening habits and should be protected accordingly.
 
 ## Navidrome credentials
 
-Credentials supplied through `NAVIDROME_URL`, `NAVIDROME_USER`, and `NAVIDROME_PASS` remain in the process environment and memory. Credentials saved from **Settings > Connections** or through the compatible fallback `/api/source/config` endpoint are encrypted at rest with AES-256-GCM. The per-installation key file, `secret.key`, is stored beside the SQLite database and must be backed up with it; restoring the database without that key leaves saved passwords unavailable until they are entered again.
+Credentials passed through `NAVIDROME_URL`, `NAVIDROME_USER`, and `NAVIDROME_PASS` stay in process environment and memory. Credentials saved via **Settings > Connections** (or `/api/source/config`) are encrypted at rest with AES-256-GCM using a per-installation key file (`secret.key`) generated beside the SQLite database. Back up `secret.key` together with the database if you want saved passwords to survive migration to a new host; restoring a database without `secret.key` keeps all listening history intact, and saved server passwords simply need to be re-entered.
 
-The settings APIs return configured URLs and usernames to administrator sessions, but never return saved passwords. Connection tests and `/api/diagnostics` return stable failure categories rather than upstream exception text. The diagnostics response contains aggregate connection, collector, and history counts but omits URLs, usernames, passwords, source IDs, and playback metadata; it is protected whenever either dashboard token is configured and is unavailable to viewer sessions. Protect the database, Docker volume, `.env` file, and backups as credentials.
+Settings APIs return configured URLs and usernames to administrators but never return saved passwords. Connection tests and `/api/diagnostics` report stable error categories instead of raw upstream exception text, and `/api/diagnostics` omits URLs, usernames, passwords, source IDs, and playback metadata.
 
-On Unraid, environment values entered in Docker Manager, including dashboard tokens, are also stored in its saved container XML and Docker configuration. Password masking only hides the input on screen; it does not encrypt those stored values. Protect saved templates and flash backups as credentials. The [Unraid template](unraid.md) configures Navidrome connections through the application after login, with saved passwords protected by the appdata key described above.
+On Unraid, environment variables entered in Docker Manager (such as `STATS_API_TOKEN`) are stored in Unraid's saved container XML and Docker config; password masking hides input on screen only. Protect saved templates and flash backups as credentials.
 
-Subsonic authentication uses token and salt query parameters. The application avoids logging upstream request URLs, but reverse proxies, network tools, and the Navidrome server may have their own access logs. Configure those systems so authentication query parameters are not retained or shared.
+Subsonic API calls pass authentication parameters (`u`, `t`, `s`) in query strings. Navidrome Stat never logs upstream request URLs, but reverse proxies and Navidrome itself may have access logs—configure them so authentication query parameters are not kept or shared.
 
-## Retention and data controls
+## Authentication, viewer tokens, and sessions
 
-Listening records are retained permanently by default. Saving a finite retention policy of 1–360 days authorizes the service to delete older records during startup and periodic background maintenance. The settings page previews the affected records and asks for confirmation before saving a finite policy. Its separate **Apply now** action has its own preview and confirmation before running the purge immediately. That action is bound to the policy used for its preview; if another session changes the saved policy, no records are deleted until the preview is refreshed.
+- **`STATS_API_TOKEN`** grants full administrator access to all data, connections, backups, viewer token management, retention, export/import, deletion, OpenAPI, and protected metrics.
+- **`STATS_READ_ONLY_TOKEN`** grants static read-only access to the dashboard, `/history`, `/review`, and related cover art, with optional backend-enforced `STATS_READ_ONLY_SOURCE_ID` and `STATS_READ_ONLY_USERNAME` scope.
+- **Managed viewer tokens** (**Settings > Privacy > Read-only viewer tokens**, `/api/auth/viewer-tokens`): Once `STATS_API_TOKEN` is configured, administrators can create multiple labeled read-only tokens (`nsv_…`), each optionally scoped to a server ID and/or username. The full secret is displayed once on creation; only a SHA-256 hash and a masked preview are stored in SQLite. Revoking a token immediately invalidates any active sessions issued from it.
+- **Expiring, revocable `v2` session cookies & CSRF protection**: Browser logins set an `HttpOnly`, `SameSite=Lax` signed `v2` session cookie valid for 30 days (mark `SESSION_COOKIE_SECURE=true` behind HTTPS). Cookies include a database-backed `session_generation` counter so `POST /api/auth/sessions/revoke` invalidates all active browser sessions immediately. Cookie-authenticated state-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) also check `Origin` and `Sec-Fetch-Site` headers to block cross-site request forgery; `Authorization: Bearer` requests are unaffected.
+- **Token separation**: Administrator, static viewer, and ListenBrainz ingestion tokens must all use distinct values; startup aborts if any two match.
+- **Anonymous mode**: If no admin token, static viewer token, or managed viewer token exists, all dashboard and administrative endpoints are open without login. Use anonymous mode only on a trusted private network.
 
-Retention cleanup deletes rows but does not run SQLite `VACUUM`. Deleted pages remain inside the database file for SQLite to reuse, so the preview reports affected records and estimated deleted record payload without claiming that the file or operating-system disk usage will shrink.
+## Retention, backups, and per-user data controls
 
-Per-user controls support JSON export, import, and deletion. Format v5 exports include each row's stable record ID, a SHA-256 fingerprint of its normalized contents, and the duration-quality claim used by detail views, and structured artist credits when available. These values let repeated imports distinguish duplicates from conflicting rows and keep reported, estimated, lower-bound, and missing durations consistent after restore. They are not credentials, but they remain part of the sensitive listening-history export and can link copies of the same exported record. Formats v1 through v4 remain importable; v3 keeps its signed confidence value and original comparison rules but cannot recover session/finalization evidence that it never stored, while v1 and v2 receive deterministic identities during import.
+Listening records are retained indefinitely by default. Saving a finite policy of **1–3,650 days** (up to 10 years, with presets for 90 days, 1 year, 2 years, and 3 years) authorizes automatic cleanup at startup and during background maintenance. The settings UI previews affected records before saving, and **Apply now** binds to the previewed policy so concurrent policy changes abort safely (`409`). Cleanup deletes rows without running `VACUUM`; SQLite reuses freed pages internally without shrinking the file automatically.
 
-Deleting a user discards that user's active in-memory sessions and suppresses writes already queued for those sessions. Playback activity collected after deletion starts a new session normally. Deletion from the application database does not remove exports or copies already present in backups or external storage.
+**Online hot backups** (**Settings > Privacy > Online backup** / `GET /api/privacy/backup?include_secret_key=false|true`) stream a consistent WAL-safe SQLite snapshot archive (`.tar.gz`) using SQLite's online backup API without stopping collection. By default, `secret.key` is omitted from the archive; check **Include encryption key (`secret.key`)** only when storing the archive in an appropriately protected location. See [operations](operations.md#backup-and-restore) for offline volume backup and restore verification steps.
 
-The database retains a history-import checkpoint and a deletion cutoff after deletion so history and playlist imports cannot restore older records. Their keys use SHA-256 digests of the source ID and username. The history checkpoint records the next offset, completion status, failure count, and next retry time; the deletion cutoff records the UTC deletion time. Neither value contains the cleartext username or listening metadata. Removing the application database also removes these markers.
+**Per-user JSON export, import, and deletion**: Format v5 exports include stable record IDs, normalized SHA-256 fingerprints, duration-quality claims, and structured artist credits when available. Formats v1–v4 remain importable. Deleting a user discards active in-memory sessions (including ListenBrainz `playing_now` entries), suppresses queued writes, and records SHA-256-keyed history/deletion cutoffs (containing no cleartext username or track metadata) so backfills cannot resurrect deleted listens.
 
-SQLite uses write-ahead logging. The database file, `-wal` and `-shm` files, volume snapshots, and backups can all contain the same sensitive data. Stop the application before taking a simple file-level backup, as shown in the [operations guide](operations.md#backup-and-restore).
+## ListenBrainz push ingestion
 
-## Browser and network behavior
+Setting `LISTENBRAINZ_INGEST_TOKEN` enables the ListenBrainz-compatible endpoints (`/1/validate-token`, `/1/submit-listens`), authenticated via `Authorization: Token` before reading the request body:
 
-The daily-average preference is stored in browser `localStorage` as `navidrome-daily-average-mode`, with `calendar` (default) or `active` as its value. It is not sent to the server or included in shared URLs. The backend returns both calculations from the same authorized records; changing the display preference does not write listening data.
+- **Multi-user or single-user mode**: When `LISTENBRAINZ_INGEST_USERNAME` is omitted, each listen's `user_name` field determines the stored username. When set, `LISTENBRAINZ_INGEST_USERNAME` assigns or overrides the username for all incoming listens.
+- **Permanent listens (`single`, `import`)**: Store track metadata, timestamps, submitted `duration_ms` / `duration` (marked as reported duration when present), and artist lists from `additional_info.artist_names` (falling back to `track_metadata.mbid_mapping.artists`). Transcoding status remains unset. Exact retries are deduplicated by source, username, timestamp, recording, and release identity.
+- **Ephemeral `playing_now`**: Updates are held strictly in a bounded in-memory TTL store to display live Now Playing status and are never written to `play_history`. Entries expire automatically or clear when the matching `single` listen arrives.
 
-Individual listening history exposes the same authorized timestamps, users, clients, sources, track metadata, and duration claims as existing detail views. Search terms are sent in an authenticated GET request and may appear in access logs; the page does not persist them in browser storage or its shareable URL. Pagination cursors encode a timestamp and a database row ID, are not access credentials, and never bypass viewer scope restrictions. Review highlights use existing records and do not capture additional personal data. Collection status returns only a state and a mixed-collection warning, without credentials or connection addresses.
+## Browser behavior and offline Share Card
 
-The collaborating-artist preference is stored in browser `localStorage` as `navidrome-artist-mode`. Its value, `combined` or `separate`, is sent with statistics requests and included in shared dashboard and review URLs.
-
-Missing artist lists may be fetched from the configured Navidrome server with `getSong`, using its existing credentials. Each collector keeps a bounded in-memory cache of track IDs and artist credits. These lookups do not contact MusicBrainz or ListenBrainz. The optional artist backfill command prints proposed artist metadata and affected record counts; treat its output as listening data. Applying it changes only missing artist lists in existing records.
-
-Language, theme, timezone, and reduced-motion preferences are stored in browser `localStorage`. The theme runtime recognizes four keys: `navidrome-theme-mode` and `navidrome-theme-palette` hold the current choices, `navidrome-theme` is read and maintained as a compatibility value for earlier releases, and `navidrome-theme-customizations` contains versioned color overrides keyed by built-in theme ID. These values contain only appearance identifiers and hexadecimal colors, not listening history or Navidrome credentials. Theme JSON import is read locally by the browser and is not uploaded; export creates a local download containing the selected preset ID and six colors. System theme mode reads the browser's `prefers-color-scheme` media query and cannot read or change operating-system settings. Theme preferences are not sent to the server. The selected timezone is sent with statistics requests to calculate local date and hour buckets.
-
-Frontend assets are served by the application. Normal dashboard use does not load JavaScript or CSS from a public CDN, and the project does not include usage analytics or telemetry. The published container disables Uvicorn request access logs because application URLs can contain usernames, source identifiers, dashboard filters, and shareable artist or album detail names. Operators using another application server or reverse proxy should apply an equivalent logging policy.
-
-Client detail views are not shareable URLs. The browser sends the client name in a POST body and keeps that detail state out of browser history and query strings. Client names remain visible in authorized dashboard responses and on-screen charts because they are part of the stored listening data described above.
-
-`STATS_API_TOKEN` grants administrator access to all stored listening data and configured connection identities, settings and connections, and export, import, retention, and deletion controls. `STATS_READ_ONLY_TOKEN` grants a viewer session access to the dashboard, individual listening history, Listening Review, and related cover art. Viewer sessions cannot open settings or invoke connection, source, retention, privacy, deletion, OpenAPI, or protected metrics routes.
-
-Operators may bind all viewer sessions to a single stored source and/or username with `STATS_READ_ONLY_SOURCE_ID` and `STATS_READ_ONLY_USERNAME`. The backend applies that scope to statistics queries and rejects conflicting query parameters or POST bodies. A username restriction also removes server options with no matching history and prevents cover-art requests to those sources. The fixed username is not added to cover-art URLs. Fixed controls are hidden in the browser, but enforcement does not depend on the frontend.
-
-Administrator, viewer, and ListenBrainz ingestion tokens must use separate random values. The application validates this at startup and stops before opening the database when two configured tokens match.
-
-Without either dashboard token, dashboard data and all application APIs, including administrative and deletion operations, are available to anyone who can reach the service. The application does not provide TLS; use a trusted network or an HTTPS reverse proxy with appropriate access control.
-
-The ListenBrainz-compatible receiver is disabled unless both `LISTENBRAINZ_INGEST_TOKEN` and `LISTENBRAINZ_INGEST_USERNAME` are configured. It accepts the token in the `Authorization` header and checks it before reading the request body. Permanent submissions store the configured username and source plus track metadata and timestamps, including submitted artist names and corresponding IDs when available; `playing_now` messages are not stored. Listening duration and transcoding status remain unset. Exact retries are deduplicated by source, username, timestamp, recording, and release identity. Other collection methods keep separate records.
-
-## Operator checklist
-
-- Tell affected users what listening activity is collected and why.
-- Set `STATS_API_TOKEN` and, when needed, a distinct `STATS_READ_ONLY_TOKEN` when access is not limited to a trusted network.
-- Give the administrator token only to people who may change settings and delete data; bind viewer scope when a viewer should see only one server or user.
-- Restrict access to `.env`, SQLite files, Docker volumes, exports, and backups.
-- Review proxy and Navidrome logs for authentication query parameters.
-- Choose a retention period and backup policy appropriate for the deployment.
-- Use synthetic or redacted data in issues, logs, screenshots, and test fixtures.
+- **Browser-local storage**: Language, theme mode/palette, custom theme colors, timezone, artist attribution mode (`navidrome-artist-mode`), daily-average mode (`navidrome-daily-average-mode`), Recent Plays columns, and reduced-motion preferences stay in `localStorage`. Theme JSON import/export happens locally in the browser without uploading files. System mode reads the browser's `prefers-color-scheme` media query.
+- **Offline Listening Review Share Card**: The `1080×1350` PNG poster on `/review` is rendered 100% locally in the browser using HTML5 `<canvas>` with zero server uploads or third-party requests. By default, it hides your username, server ID, timezone, and host URL; an explicit opt-in checkbox adds only the username if you want it shown.
+- **Zero telemetry and local assets**: All JavaScript, CSS, and charts are bundled locally with no public CDN requests or analytics. The published container disables Uvicorn access logs so filters, usernames, and shareable detail URLs are not written to container stdout. Client detail requests use `POST` bodies to keep client names out of URLs and browser history.
 
 ## Optional Supporter Key
 
-If you activate an optional offline Supporter Key (`NS1.…`), Ed25519 signature verification runs completely locally using embedded public keys with zero outbound network requests. When saved through **Settings > Supporter**, the key is encrypted at rest in `schema_meta` using the same local AES-256-GCM key (`secret.key`) described above. `/api/about` exposes only a non-sensitive boolean/tier/date/display summary so dashboard and review views can render the badge; masked previews (`key_preview`, `order_preview`) are restricted to administrator-only `/api/supporter*` endpoints, and raw keys are never returned by any endpoint or written to browser storage.
+Activating an optional offline Supporter Key (`NS1.…`) verifies its Ed25519 signature locally using `cryptography` (OpenSSL-backed) against embedded public keys with zero outbound network requests. Keys saved in **Settings > Supporter** are encrypted at rest in `schema_meta` with `secret.key`. `/api/about` exposes only a non-sensitive active/tier/date/display summary; masked previews (`key_preview`, `order_preview`) are restricted to administrator-only `/api/supporter*` endpoints, and raw keys are never returned or written to browser storage.
+
+## Operator checklist
+
+- Inform household or server users what playback activity is collected and how long it is kept.
+- Configure `STATS_API_TOKEN` whenever the instance is reachable outside a trusted private network, and use scoped managed viewer tokens for shared displays or individual viewers.
+- Protect `.env`, SQLite files, `secret.key`, Docker volumes, online backups, and JSON exports as sensitive data.
+- Place an HTTPS reverse proxy in front of remote deployments and set `SESSION_COOKIE_SECURE=true`.
+- Use synthetic or redacted data in issues, screenshots, and bug reports.

@@ -4,18 +4,18 @@
 
 ## Install and run
 
-- [Docker deployment](deployment.md): install a published image, connect servers, and persist data.
-- [Unraid installation](unraid.md): install the Docker Manager template, prepare appdata, and update the container.
-- [Configuration reference](configuration.md): environment variables, defaults, and access tokens.
-- [Operations](operations.md): update, back up, restore, and diagnose problems.
+- [Docker deployment](deployment.md): install from Docker Hub or GHCR, connect servers, and persist data.
+- [Unraid installation](unraid.md): install the Docker Manager template, configure `PUID`/`PGID` and tokens, and upgrade cleanly.
+- [Configuration reference](configuration.md): environment variables, defaults, bounds, and access tokens.
+- [Operations](operations.md): logs, online hot backups, offline volume restore, artist backfill, and troubleshooting.
 
 ## Use your listening data
 
-- [Using the dashboard](usage.md): filters, rankings, details, Listening Review, and appearance.
-- [Collection and counting](collection.md): play thresholds, duration quality, history backfill, and ListenBrainz ingestion.
+- [Using the dashboard](usage.md): filters, Music-First rankings, detail drawers, Listening Review, Share Cards, and themes.
+- [Collection and counting](collection.md): play thresholds, repeat-loop counting, duration quality, backfill, and ListenBrainz push ingestion.
 - [Artist attribution](artist-attribution.md): combined and separate collaboration credits.
-- [Charts and detail views](data-relations.md): grouping, comparison periods, and shared scope.
-- [Privacy](privacy.md): stored data, retention, archives, credentials, and browser behavior.
+- [Charts and detail views](data-relations.md): cross-analysis grouping, comparison periods, and scoped drill-downs.
+- [Privacy](privacy.md): stored data, retention, managed viewer tokens, session security, backups, and browser behavior.
 
 ## Project reference
 
@@ -25,4 +25,4 @@
 - [Contributing](../CONTRIBUTING.md)
 - [Adding an interface language](translations.md)
 
-The running application serves its searchable API reference at `/docs` (also `/redoc`) and its schema at `/openapi.json`. These routes require administrator access when authentication is enabled and can be disabled with `OPENAPI_ENABLED=false`.
+The running application serves its searchable API reference at `/docs` (and `/redoc`) and its OpenAPI schema at `/openapi.json`. These routes require administrator access when authentication is enabled and can be disabled with `OPENAPI_ENABLED=false`.
