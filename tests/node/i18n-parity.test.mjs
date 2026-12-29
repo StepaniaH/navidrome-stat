@@ -1,9 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 
 import { LOCALE_CODES } from "../../src/static/js/locales.js";
-import { pageMessages } from "../../src/static/js/i18n/index.js";
+import {
+  ALL_LOCALE_LOADERS,
+  loadAllPageMessages,
+  pageMessages,
+} from "../../src/static/js/i18n/index.js";
+import { createI18n } from "../../src/static/localization.js";
 
 const DOMAINS = ["dashboard", "review", "settings"];
 
@@ -13,9 +18,6 @@ for (const entry of readdirSync(localesDir).filter((name) => name.endsWith(".js"
   const code = entry.replace(/\.js$/, "");
   catalogs[code] = (await import(new URL(entry, localesDir).href)).default;
 }
-
-const runtimeSource = readFileSync(new URL("../../src/static/localization.js", import.meta.url), "utf8");
-const { createI18n } = await import(`data:text/javascript,${encodeURIComponent(runtimeSource)}`);
 
 function keySet(locale, entries) {
   const seen = new Set();
@@ -39,6 +41,7 @@ function placeholders(message) {
 test("supported locales, catalog modules, and page registrations match", () => {
   assert.equal(new Set(LOCALE_CODES).size, LOCALE_CODES.length, "duplicate supported locale");
   assert.deepEqual([...LOCALE_CODES].sort(), Object.keys(catalogs).sort());
+  assert.deepEqual([...LOCALE_CODES].sort(), Object.keys(ALL_LOCALE_LOADERS).sort());
   assert.deepEqual([...LOCALE_CODES].sort(), Object.keys(pageMessages(...DOMAINS)).sort());
 });
 
@@ -79,12 +82,12 @@ test("English settings cover every supported locale name", () => {
   assert.ok(keys.has("locale.native"), "en is missing locale.native");
 });
 
-test("no-history guidance follows the configured play threshold", () => {
+test("no-history guidance follows the configured play threshold", async () => {
   const keys = [
     "history.emptyHint",
     "source.diagnostics.connected_no_plays.description",
   ];
-  const messages = pageMessages("dashboard", "settings");
+  const messages = await loadAllPageMessages("dashboard", "settings");
   for (const [code, localized] of Object.entries(messages)) {
     for (const key of keys) {
       const message = localized[key] ?? messages.en[key];
@@ -94,8 +97,8 @@ test("no-history guidance follows the configured play threshold", () => {
   }
 });
 
-test("pageMessages merges requested domains for every locale", () => {
-  const messages = pageMessages(...DOMAINS);
+test("pageMessages merges requested domains for every locale", async () => {
+  const messages = await loadAllPageMessages(...DOMAINS);
   assert.deepEqual(Object.keys(messages).sort(), Object.keys(catalogs).sort());
   for (const [code, module] of Object.entries(catalogs)) {
     const expected = new Set(DOMAINS.flatMap((domain) => module[domain].map(([key]) => key)));
@@ -103,8 +106,8 @@ test("pageMessages merges requested domains for every locale", () => {
   }
 });
 
-test("missing translations use English with interpolation and retain the selected locale", () => {
-  const messages = pageMessages(...DOMAINS);
+test("missing translations use English with interpolation and retain the selected locale", async () => {
+  const messages = await loadAllPageMessages(...DOMAINS);
   delete messages.ru["source.diagnostics.facts"];
   delete messages.ru["localeName.ru"];
   delete messages.ru["history.emptyHint"];

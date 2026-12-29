@@ -21,13 +21,6 @@
                 <h1 data-i18n="page.heading">Settings</h1>
                 <p class="page-description" data-i18n="page.description">Manage connections, data boundaries, and local display preferences.</p>
             </div>
-            <p class="privacy-local-note">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>
-                    <path d="m9 12 2 2 4-4"/>
-                </svg>
-                <span data-i18n="page.storageDescription">Display preferences stay in this browser. Connections and data controls are saved by the service.</span>
-            </p>
         </header>
 
         <div class="settings-layout">
@@ -98,7 +91,7 @@
                             <div class="status-label">
                                 <span class="status-dot" aria-hidden="true"></span>
                                 <div>
-                                    <p class="status-primary" data-i18n="source.status">Upstream status</p>
+                                    <p class="status-primary" data-i18n="source.status">Connection status</p>
                                     <p id="sourceReadinessValue" class="status-secondary" data-state="unknown">Not checked yet</p>
                                 </div>
                             </div>
@@ -153,7 +146,7 @@
                             <div class="form-field form-field-wide">
                                 <label for="sourceBackfillPlaylist" data-i18n="source.backfillPlaylist">Backfill playlist ID</label>
                                 <input id="sourceBackfillPlaylist" name="sourceBackfillPlaylist" type="text" autocomplete="off" spellcheck="false" placeholder="Optional smart playlist ID (.nsp)" data-i18n-attr="placeholder:source.backfillPlaceholder">
-                                <small data-i18n="source.backfillHelp">Optional. Create a &quot;Recently Played&quot; smart playlist in Navidrome and paste its ID to recover pre-install history over the public API only.</small>
+                                <small data-i18n="source.backfillHelp">Optional. Create a &quot;Recently Played&quot; smart playlist in Navidrome and paste its ID to import pre-install listens.</small>
                             </div>
                             <label class="source-enabled-control" for="sourceEnabled">
                                 <input id="sourceEnabled" name="sourceEnabled" type="checkbox" checked>
@@ -164,7 +157,7 @@
                             </label>
                             <div class="form-actions">
                                 <button id="saveSourceBtn" class="primary-button" type="submit">Save connection</button>
-                                <button id="testSourceBtn" class="secondary-button" type="button" data-i18n="source.testConnection">Test current form</button>
+                                <button id="testSourceBtn" class="secondary-button" type="button" data-i18n="source.testConnection">Test connection</button>
                                 <button id="cancelSourceEditBtn" class="text-button" type="button" data-i18n="source.cancelEdit" hidden>Cancel edit</button>
                             </div>
                         </form>
@@ -183,7 +176,7 @@
                 <section id="tab-privacy" class="settings-panel" role="tabpanel" aria-labelledby="tab-privacy-btn" hidden>
                     <header class="panel-heading">
                         <h2 data-i18n="privacy.heading">Privacy &amp; data</h2>
-                        <p data-i18n="privacy.description">Control how long behavioral data is kept, then export or delete records by user.</p>
+                        <p data-i18n="privacy.description">Control how long listening history is kept, or export and delete records by user.</p>
                     </header>
 
                     <div class="settings-section">
@@ -218,7 +211,7 @@
                                 <input id="modeFinite" type="radio" name="retentionMode" value="finite">
                                 <span class="retention-choice-copy">
                                     <strong data-i18n="privacy.finiteRetention">Keep for a period</strong>
-                                    <small data-i18n="privacy.finiteHelp">1–360 days</small>
+                                    <small data-i18n="privacy.finiteHelp">1–3,650 days</small>
                                 </span>
                                 <span class="retention-check" aria-hidden="true"></span>
                             </label>
@@ -227,9 +220,9 @@
                             <div class="retention-slider-labels">
                                 <span>1</span>
                                 <span id="retentionValue">90 days</span>
-                                <span>360</span>
+                                <span>3,650</span>
                             </div>
-                            <input id="retentionSlider" type="range" min="1" max="360" value="90" aria-label="Retention days" data-i18n-attr="aria-label:privacy.finiteRetention">
+                            <input id="retentionSlider" type="range" min="1" max="3650" value="90" aria-label="Retention days" data-i18n-attr="aria-label:privacy.finiteRetention">
                         </div>
                         <p id="retentionPreview" class="retention-preview">Estimate appears after the policy loads</p>
                         <div class="inline-actions">
@@ -352,7 +345,7 @@
                             <div class="setting-row">
                                 <div class="setting-copy">
                                     <strong data-i18n="preferences.timezone">Statistics timezone</strong>
-                                    <span data-i18n="preferences.timezoneHelp">“Browser timezone” uses the IANA timezone reported by this device.</span>
+                                    <span data-i18n="preferences.timezoneHelp">“Browser timezone” uses the local timezone reported by this device.</span>
                                 </div>
                                 <div id="settingsTimezoneSelect" class="settings-select" data-open="false" data-value="browser">
                                     <button id="settingsTimezoneSelectButton" class="settings-select-trigger" type="button" data-listbox-trigger aria-haspopup="listbox" aria-expanded="false" aria-controls="settingsTimezoneSelectMenu">
@@ -373,15 +366,13 @@
                                             <strong id="themeModeHeading" data-i18n="preferences.themeMode">Theme mode</strong>
                                         </div>
                                         <div id="themeModePicker" class="theme-mode-grid" role="radiogroup" aria-labelledby="themeModeHeading"></div>
-                                        <p class="theme-save-state" data-i18n="preferences.themeSavedLocal">Saved in this browser</p>
                                     </section>
                                     <section class="theme-picker-section" aria-labelledby="themePaletteHeading">
                                         <div class="theme-picker-heading">
                                             <strong id="themePaletteHeading" data-i18n="preferences.palette">Palette</strong>
-                                            <span data-i18n="preferences.paletteHelp">Color families without a matching mode are dimmed.</span>
+                                            <span data-i18n="preferences.paletteHelp">Every color family follows the selected light or dark mode.</span>
                                         </div>
                                         <div id="themePalettePicker" class="theme-palette-grid" role="radiogroup" aria-labelledby="themePaletteHeading"></div>
-                                        <p class="theme-save-state" data-i18n="preferences.themeSavedLocal">Saved in this browser</p>
                                     </section>
                                     <details id="themeCustomization" class="theme-customization">
                                         <summary>
@@ -478,7 +469,6 @@
         </form>
     </div>
 
-    <script type="module" src="/static/localization.js"></script>
     <script type="module" src="/static/settings.js"></script>
 </body>
 </html>

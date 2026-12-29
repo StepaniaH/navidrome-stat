@@ -141,9 +141,9 @@ export function createDataRelations({
         document.querySelectorAll('.relations-dimension-btn').forEach((button) => {
             const active = button.dataset.relationsDimension === selected;
             button.setAttribute('aria-pressed', active ? 'true' : 'false');
-            button.classList.toggle('bg-accent', active);
-            button.classList.toggle('text-white', active);
-            button.classList.toggle('text-slate-400', !active);
+            button.classList.toggle('bg-brand', active);
+            button.classList.toggle('text-on-brand', active);
+            button.classList.toggle('text-fg-muted', !active);
         });
     }
 
@@ -382,6 +382,13 @@ export function createDataRelations({
                 itemStyle: { borderRadius: 3, borderWidth: 2, borderColor: 'transparent' },
                 emphasis: { itemStyle: { shadowBlur: 10, shadowColor: chartTheme.shadow } },
             }],
+            media: [{
+                query: { maxWidth: 440 },
+                option: {
+                    grid: { left: 72, right: 12, top: 14, bottom: 72 },
+                    yAxis: { axisLabel: { width: 62 } },
+                },
+            }],
         }, true);
         setPanelSummary('relationMatrix', t('relations.ariaDaypartSummary', {
             rows: formatNumber(rows.length),
@@ -482,6 +489,13 @@ export function createDataRelations({
                     itemStyle: { borderRadius: [0, 4, 4, 0] },
                 },
             ],
+            media: [{
+                query: { maxWidth: 440 },
+                option: {
+                    grid: { left: 76, right: 12, top: 42, bottom: 32 },
+                    yAxis: { axisLabel: { width: 64 } },
+                },
+            }],
         }, true);
         setPanelSummary('relationComparison', t('relations.ariaComparisonSummary', {
             rows: formatNumber(rows.length),

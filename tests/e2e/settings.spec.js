@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+import { test, expect } from "@playwright/test";
 
 async function routeSyntheticSettings(page) {
   await page.route("**/api/auth/status", (route) =>
@@ -456,7 +456,7 @@ test("privacy load failure resolves to an explicit retry state", async ({
     "error",
   );
   await expect(page.locator("#policySummary")).toHaveText(
-    "The policy could not be loaded. Existing data was not changed.",
+    "Could not load retention settings. Please try again.",
   );
   await expect(page.locator("#policyRetry")).toBeVisible();
   await expect(page.locator("#policySummary")).not.toContainText("Loading");

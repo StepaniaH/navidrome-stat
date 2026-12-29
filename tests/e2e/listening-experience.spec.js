@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+import { test, expect } from "@playwright/test";
 
 const origin = "http://127.0.0.1:39424";
 const scope = "days=0&timezone=UTC&source_id=legacy&username=listener&start_date=2026-10-01&end_date=2026-10-10";

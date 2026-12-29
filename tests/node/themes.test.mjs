@@ -227,20 +227,7 @@ test('theme bootstrap reads, applies, and announces the resolved appearance', as
     };
 
     try {
-        const prefsUrl = new URL('../../src/static/js/prefs.js', import.meta.url).href;
-        const themesUrl = new URL('../../src/static/js/themes.js', import.meta.url).href;
-        const customizationUrl = new URL(
-            '../../src/static/js/theme-customization.js',
-            import.meta.url,
-        ).href;
-        const bootstrapSource = readFileSync(
-            new URL('../../src/static/theme-bootstrap.js', import.meta.url),
-            'utf8',
-        )
-            .replace("'./js/prefs.js'", `'${prefsUrl}'`)
-            .replace("'./js/themes.js'", `'${themesUrl}'`)
-            .replace("'./js/theme-customization.js'", `'${customizationUrl}'`);
-        const bootstrap = await import(`data:text/javascript,${encodeURIComponent(bootstrapSource)}`);
+        const bootstrap = await import('../../src/static/theme-bootstrap.js');
         assert.equal(bootstrap.THEME_CHANGE_EVENT, 'navidrome:themechange');
         assert.equal(typeof bootstrap.readStoredAppearance, 'function');
         assert.equal(typeof bootstrap.applyStoredAppearance, 'function');

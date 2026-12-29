@@ -9,7 +9,7 @@ import { createPrivacySettings } from './js/settings/privacy-settings.js';
 import { createSupporterSettings } from './js/settings/supporter-settings.js';
 import { SUPPORTED_LOCALES } from './js/locales.js';
 import { applyAppVersion } from './js/app-info.js';
-import { pageMessages } from './js/i18n/index.js';
+import { ensureLocaleLoaded, loadPageMessages } from './js/i18n/index.js';
 import { createSelectListbox } from './js/listbox.js';
 import { DAILY_AVERAGE_KEY, dailyAverageMode } from './js/daily-average.js';
 
@@ -21,7 +21,13 @@ const preferenceKeys = Object.freeze({
     dailyAverage: DAILY_AVERAGE_KEY,
 });
 
-const i18n = createI18n({ messages: pageMessages('settings'), fallbackLocale: 'en' });
+const initialLocale = readPreference(preferenceKeys.language, 'en');
+const i18n = createI18n({
+    messages: await loadPageMessages(initialLocale, 'settings'),
+    fallbackLocale: 'en',
+    initialLocale,
+});
+let localeChangeSeq = 0;
 const t = (key, values) => i18n.t(key, values);
 const listboxes = new Map();
 
@@ -191,6 +197,14 @@ function bindTabs() {
     });
 }
 
+async function changeLocale(language, { persist = true } = {}) {
+    const seq = ++localeChangeSeq;
+    await ensureLocaleLoaded(i18n, language, 'settings');
+    if (seq !== localeChangeSeq) return;
+    i18n.setLocale(language, { persist });
+    renderLocalizedState();
+}
+
 function bindPreferenceControls() {
     appearanceSettings.mount();
     registerSettingsListbox('languageSelect', {
@@ -201,8 +215,7 @@ function bindPreferenceControls() {
             subtitleKey: `localeName.${locale.code}`,
         })),
         onChange: (language) => {
-            i18n.setLocale(language);
-            renderLocalizedState();
+            changeLocale(language);
         },
     });
     registerSettingsListbox('artistModeSelect', {
@@ -264,23 +277,16 @@ function bindAuthentication() {
 
 async function bootstrapData() {
     hideBanner();
-    applyAppVersion();
     try {
         const statusResponse = await apiFetch('/api/auth/status');
         if (statusResponse.ok) {
             const status = await statusResponse.json();
-            if (status.auth_required) {
-                try {
-                    await apiFetch('/api/privacy/settings');
-                } catch (error) {
-                    if (error instanceof UnauthorizedError) {
-                        showLogin();
-                        return;
-                    }
-                    throw error;
-                }
+            if (status.auth_required && !status.access_level) {
+                showLogin();
+                return;
             }
         }
+        applyAppVersion();
         const results = await Promise.allSettled([
             privacySettings.load(),
             connectionSettings.load(),

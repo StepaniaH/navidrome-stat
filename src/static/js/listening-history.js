@@ -4,9 +4,14 @@ import { getFilters } from './filters.js';
 import { readPreference } from './prefs.js';
 import { buildStatsScopeQuery, entityDetailUrl, formatRecordedDuration } from './format.js';
 import { createI18n } from '../localization.js';
-import { pageMessages } from './i18n/index.js';
+import { ensureLocaleLoaded, loadPageMessages } from './i18n/index.js';
 
-const i18n = createI18n({ messages: pageMessages('dashboard', 'review'), fallbackLocale: 'en' });
+const initialLocale = readPreference('navidrome-language', 'en');
+const i18n = createI18n({
+    messages: await loadPageMessages(initialLocale, 'dashboard', 'review'),
+    fallbackLocale: 'en',
+    initialLocale,
+});
 const t = (key, values) => i18n.t(key, values);
 const scope = getFilters();
 if (!new URLSearchParams(window.location.search).has('timezone')) {
@@ -157,7 +162,9 @@ moreButton.addEventListener('click', () => loadHistory({ append: true }));
 retryButton.addEventListener('click', () => loadHistory({ append: failedAppend }));
 
 async function bootstrap() {
-    i18n.setLocale(readPreference('navidrome-language', 'en'), { persist: false });
+    const nextLocale = readPreference('navidrome-language', 'en');
+    await ensureLocaleLoaded(i18n, nextLocale, 'dashboard', 'review');
+    i18n.setLocale(nextLocale, { persist: false });
     i18n.translate();
     document.title = `${t('listens.title')} · Navidrome Stat`;
     renderScope();

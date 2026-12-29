@@ -1,8 +1,8 @@
-const fs = require("fs/promises");
-const os = require("os");
-const path = require("path");
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
-module.exports = async function globalTeardown(config) {
+export default async function globalTeardown(config) {
   for (const databasePath of config.metadata.e2eDatabasePaths) {
     const resolvedPath = path.resolve(databasePath);
     const tempDirectory = path.resolve(os.tmpdir());

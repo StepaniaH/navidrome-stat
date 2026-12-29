@@ -1,7 +1,9 @@
-const { test, expect } = require("@playwright/test");
-const fs = require("fs");
-const path = require("path");
+import { test, expect } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const stylesheet = fs.readFileSync(
   path.join(__dirname, "../../src/static/vendor/tailwind.css"), "utf8",
 );

@@ -1,7 +1,59 @@
 @import "tailwindcss" source(none);
-@config "../tailwind.config.js";
 @source "../src/static/**/*.html";
 @source "../src/static/**/*.js";
+@source "../tests/e2e/tailwind.spec.js";
+
+@theme {
+  /* Legacy utility palette & shadows retained for utility contract compatibility. */
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: #e2e8f0;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b;
+  --color-slate-600: #475569;
+  --color-slate-700: #334155;
+  --color-red-300: #fca5a5;
+  --color-red-400: #f87171;
+  --color-red-500: #ef4444;
+  --color-red-950: #450a0a;
+  --color-ink-950: #0a0a0f;
+  --color-ink-900: #12121a;
+  --color-ink-800: #1a1a26;
+  --color-ink-700: #252536;
+  --color-accent: #a78bfa;
+  --color-accent-dim: #7c5fd4;
+  --color-accent-glow: #c4b5fd;
+  --color-mint: #34d399;
+  --color-mint-dim: #059669;
+
+  --blur-sm: 4px;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "SF Pro Display", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --shadow-card: 0 4px 24px -4px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --shadow-glow: 0 0 40px -10px rgba(167, 139, 250, 0.35);
+}
+
+@theme inline {
+  /* Semantic tokens bound directly to themes.css custom properties. */
+  --color-page: var(--page-bg);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-field: var(--field-bg);
+  --color-fg: var(--text);
+  --color-fg-muted: var(--text-muted);
+  --color-fg-dim: var(--text-dim);
+  --color-brand: var(--accent);
+  --color-brand-strong: var(--accent-strong);
+  --color-on-brand: var(--accent-contrast);
+  --color-ok: var(--success);
+  --color-warn: var(--warning);
+  --color-err: var(--danger);
+  --color-line: var(--border);
+  --color-line-soft: var(--border-soft);
+  --color-overlay: var(--overlay);
+  --shadow-panel: var(--shadow);
+}
 
 /* Preserve the v3 defaults used by the existing pages during the v4 migration. */
 @layer base {

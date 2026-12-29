@@ -45,7 +45,6 @@ ca_profile.xml
 package.json
 package-lock.json
 playwright.config.js
-tailwind.config.js
 pyproject.toml
 pytest.ini
 requirements-dev.txt

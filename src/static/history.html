@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Listening history · Navidrome Stat</title>
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-    <script type="module" src="/static/localization.js"></script>
     <script type="module" src="/static/theme-bootstrap.js"></script>
     <link rel="stylesheet" href="/static/vendor/tailwind.css">
     <link rel="stylesheet" href="/static/dashboard.css">
@@ -26,7 +25,7 @@
         </header>
         <main>
             <p id="listeningScope" class="listening-scope"></p>
-            <section class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5" aria-labelledby="listeningRecordsTitle">
+            <section class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft" aria-labelledby="listeningRecordsTitle">
                 <h2 id="listeningRecordsTitle" class="visually-hidden" data-i18n="listens.title">Listening history</h2>
                 <p class="listening-help" data-i18n="listens.help">Each row is one recorded listen, newest first.</p>
                 <form id="listeningSearchForm" class="listening-search" role="search">
@@ -46,18 +45,18 @@
             </section>
         </main>
     </div>
-    <div id="loginOverlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-ink-950/90 backdrop-blur-sm px-4" role="dialog" aria-modal="true" aria-labelledby="historyLoginTitle">
-        <form id="loginForm" class="w-full max-w-sm rounded-2xl bg-ink-900 border border-white/10 shadow-card p-6 space-y-4">
+    <div id="loginOverlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-sm px-4" role="dialog" aria-modal="true" aria-labelledby="historyLoginTitle">
+        <form id="loginForm" class="w-full max-w-sm rounded-2xl bg-surface border border-line shadow-panel p-6 space-y-4">
             <div>
-                <h2 id="historyLoginTitle" class="text-lg font-semibold text-white" data-i18n="auth.title">Access token required</h2>
-                <p class="text-sm text-slate-400 mt-1" data-i18n="auth.description">Enter the access token configured by your administrator.</p>
+                <h2 id="historyLoginTitle" class="text-lg font-semibold text-fg" data-i18n="auth.title">Access token required</h2>
+                <p class="text-sm text-fg-muted mt-1" data-i18n="auth.description">Enter the access token configured for this Navidrome Stat instance.</p>
             </div>
             <label class="block">
-                <span class="text-xs text-slate-500 uppercase tracking-wider" data-i18n="auth.token">Access token</span>
-                <input id="loginToken" type="password" autocomplete="current-password" required class="mt-2 w-full rounded-lg bg-ink-800 border border-white/10 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-accent/50">
+                <span class="text-xs text-fg-dim uppercase tracking-wider" data-i18n="auth.token">Access token</span>
+                <input id="loginToken" type="password" autocomplete="current-password" required class="mt-2 w-full rounded-lg bg-field border border-line px-3 py-2 text-sm text-fg focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">
             </label>
-            <p id="loginError" class="hidden text-sm text-red-400" role="alert"></p>
-            <button type="submit" class="w-full rounded-lg bg-accent hover:bg-accent-dim text-white text-sm font-medium py-2.5 transition-colors" data-i18n="auth.login">Log in</button>
+            <p id="loginError" class="hidden text-sm text-err" role="alert"></p>
+            <button type="submit" class="w-full rounded-lg bg-brand hover:bg-brand-strong text-on-brand text-sm font-medium py-2.5 transition-colors" data-i18n="auth.login">Log in</button>
         </form>
     </div>
     <script type="module" src="/static/js/listening-history.js"></script>

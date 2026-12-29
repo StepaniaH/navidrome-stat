@@ -1,32 +1,13 @@
+import {
+    readPreference,
+    removePreference,
+    writePreference,
+} from './js/prefs.js';
+
+export { readPreference, removePreference, writePreference };
+
 const DEFAULT_LOCALE = 'en';
 const LANGUAGE_STORAGE_KEY = 'navidrome-language';
-
-export function readPreference(key, fallback = null) {
-    try {
-        const value = window.localStorage.getItem(key);
-        return value === null ? fallback : value;
-    } catch (_error) {
-        return fallback;
-    }
-}
-
-export function writePreference(key, value) {
-    try {
-        window.localStorage.setItem(key, value);
-        return true;
-    } catch (_error) {
-        return false;
-    }
-}
-
-export function removePreference(key) {
-    try {
-        window.localStorage.removeItem(key);
-        return true;
-    } catch (_error) {
-        return false;
-    }
-}
 
 export function normalizeLocale(candidate, supportedLocales, fallbackLocale = DEFAULT_LOCALE) {
     const supported = Array.from(supportedLocales || []);

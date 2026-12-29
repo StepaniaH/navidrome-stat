@@ -1,18 +1,17 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="builtin-dark" data-scheme="dark" data-motion="system">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Navidrome Stat</title>
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/vendor/tailwind.css">
-    <script type="module" src="/static/localization.js"></script>
-    <script src="/static/vendor/echarts.min.js"></script>
+    <script src="/static/vendor/echarts.min.js" defer></script>
     <script type="module" src="/static/theme-bootstrap.js"></script>
     <link rel="stylesheet" href="/static/dashboard.css">
     <link rel="stylesheet" href="/static/themes.css">
 </head>
-<body class="mesh-bg text-slate-100 min-h-screen antialiased">
+<body class="mesh-bg text-fg min-h-screen antialiased">
     <div id="dashboardApp" class="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-10">
         <!-- Header -->
         <header class="dashboard-header">
@@ -58,31 +57,31 @@
                         <button id="statsWindowButton" type="button" class="filter-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="statsWindowOptions">
                             <svg class="filter-trigger-icon window" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 7V3m8 4V3M5 11h14M5 5h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z"/></svg>
                             <span class="filter-trigger-copy">
-                                <span class="visually-hidden" data-i18n="dashboard.window">统计时间范围</span>
-                                <span id="statsWindowButtonLabel" class="filter-trigger-value">最近 30 天</span>
+                                <span class="visually-hidden" data-i18n="dashboard.window">Statistics range</span>
+                                <span id="statsWindowButtonLabel" class="filter-trigger-value">Last 30 days</span>
                             </span>
                             <svg class="filter-trigger-chevron" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </button>
                         <div id="statsWindowMenu" class="filter-popover hidden">
-                            <div id="statsWindowOptions" role="listbox" aria-label="统计时间范围" data-i18n-attr="aria-label:aria.windowListbox">
-                                <button type="button" role="option" class="filter-option stats-window-option" data-days="7"><span data-i18n="window.7">7 天</span><span class="option-check" aria-hidden="true">✓</span></button>
-                                <button type="button" role="option" class="filter-option stats-window-option" data-days="30"><span data-i18n="window.30">30 天</span><span class="option-check" aria-hidden="true">✓</span></button>
-                                <button type="button" role="option" class="filter-option stats-window-option" data-days="90"><span data-i18n="window.90">90 天</span><span class="option-check" aria-hidden="true">✓</span></button>
-                                <button type="button" role="option" class="filter-option stats-window-option" data-days="0"><span data-i18n="window.all">全部</span><span class="option-check" aria-hidden="true">✓</span></button>
-                                <div class="my-1 border-t border-white/5" aria-hidden="true"></div>
+                            <div id="statsWindowOptions" role="listbox" aria-label="Statistics range" data-i18n-attr="aria-label:aria.windowListbox">
+                                <button type="button" role="option" class="filter-option stats-window-option" data-days="7"><span data-i18n="window.7">Last 7 days</span><span class="option-check" aria-hidden="true">✓</span></button>
+                                <button type="button" role="option" class="filter-option stats-window-option" data-days="30"><span data-i18n="window.30">Last 30 days</span><span class="option-check" aria-hidden="true">✓</span></button>
+                                <button type="button" role="option" class="filter-option stats-window-option" data-days="90"><span data-i18n="window.90">Last 90 days</span><span class="option-check" aria-hidden="true">✓</span></button>
+                                <button type="button" role="option" class="filter-option stats-window-option" data-days="0"><span data-i18n="window.all">All history</span><span class="option-check" aria-hidden="true">✓</span></button>
+                                <div class="my-1 border-t border-line-soft" aria-hidden="true"></div>
                                 <button id="customRangeOption" type="button" role="option" class="filter-option" data-range="custom" aria-controls="customRangePanel">
-                                    <span data-i18n="window.custom">自定义日期</span><span class="text-accent" aria-hidden="true">↓</span>
+                                    <span data-i18n="window.custom">Custom dates</span><span class="text-brand" aria-hidden="true">↓</span>
                                 </button>
                             </div>
                             <div id="customRangePanel" class="custom-range-panel">
                                 <div class="custom-range-grid">
-                                    <label class="custom-range-label"><span data-i18n="window.start">开始日期</span><input id="customStartDate" class="date-field" type="date"></label>
-                                    <label class="custom-range-label"><span data-i18n="window.end">结束日期</span><input id="customEndDate" class="date-field" type="date"></label>
+                                    <label class="custom-range-label"><span data-i18n="window.start">Start date</span><input id="customStartDate" class="date-field" type="date"></label>
+                                    <label class="custom-range-label"><span data-i18n="window.end">End date</span><input id="customEndDate" class="date-field" type="date"></label>
                                 </div>
                                 <p id="customRangeError" class="custom-range-error hidden" role="alert"></p>
                                 <div class="custom-range-actions">
-                                    <button id="customRangeCancel" type="button" class="custom-range-action" data-i18n="window.cancel">取消</button>
-                                    <button id="customRangeApply" type="button" class="custom-range-action apply" data-i18n="window.apply">应用</button>
+                                    <button id="customRangeCancel" type="button" class="custom-range-action" data-i18n="window.cancel">Cancel</button>
+                                    <button id="customRangeApply" type="button" class="custom-range-action apply" data-i18n="window.apply">Apply</button>
                                 </div>
                             </div>
                         </div>
@@ -91,29 +90,29 @@
                         <button id="statsSourceButton" type="button" class="filter-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="statsSourceMenu">
                             <svg class="filter-trigger-icon source" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M5 7h14M5 12h14M5 17h14M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 011-1V6a1 1 0 011-1z"/></svg>
                             <span class="filter-trigger-copy">
-                                <span class="visually-hidden" data-i18n="dashboard.serverFilter">服务器</span>
-                                <span id="statsSourceButtonLabel" class="filter-trigger-value" data-i18n="dashboard.allServers">全部服务器</span>
+                                <span class="visually-hidden" data-i18n="dashboard.serverFilter">Server</span>
+                                <span id="statsSourceButtonLabel" class="filter-trigger-value" data-i18n="dashboard.allServers">All servers</span>
                             </span>
                             <svg class="filter-trigger-chevron" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </button>
-                        <div id="statsSourceMenu" class="filter-popover hidden max-h-64 overflow-y-auto" role="listbox" aria-label="服务器" data-i18n-attr="aria-label:aria.sourceListbox"></div>
+                        <div id="statsSourceMenu" class="filter-popover hidden max-h-64 overflow-y-auto" role="listbox" aria-label="Server filter" data-i18n-attr="aria-label:aria.sourceListbox"></div>
                     </div>
                     <div class="filter-control user" id="statsUserControl">
                         <button id="statsUserButton" type="button" class="filter-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="statsUserMenu">
                             <svg class="filter-trigger-icon" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
                             <span class="filter-trigger-copy">
-                                <span class="visually-hidden" data-i18n="dashboard.userFilter">用户</span>
-                                <span id="statsUserButtonLabel" class="filter-trigger-value" data-i18n="user.all">全部用户</span>
+                                <span class="visually-hidden" data-i18n="dashboard.userFilter">User filter</span>
+                                <span id="statsUserButtonLabel" class="filter-trigger-value" data-i18n="user.all">All users</span>
                             </span>
                             <svg class="filter-trigger-chevron" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </button>
-                        <div id="statsUserMenu" class="filter-popover hidden max-h-64 overflow-y-auto" role="listbox" aria-label="用户" data-i18n-attr="aria-label:aria.userListbox"></div>
+                        <div id="statsUserMenu" class="filter-popover hidden max-h-64 overflow-y-auto" role="listbox" aria-label="Filter by user" data-i18n-attr="aria-label:aria.userListbox"></div>
                     </div>
                 </div>
                 <div class="dashboard-meta">
                     <a id="statusBadge" href="/settings#source" class="dashboard-live is-quiet" tabindex="-1">
-                        <span id="statusDot" class="dashboard-live-dot bg-slate-600"></span>
-                        <span id="statusText" class="visually-hidden" role="status" aria-live="polite" data-i18n="status.connecting">连接中…</span>
+                        <span id="statusDot" class="dashboard-live-dot bg-fg-dim"></span>
+                        <span id="statusText" class="visually-hidden" role="status" aria-live="polite" data-i18n="status.connecting">Connecting…</span>
                     </a>
                     <p id="lastUpdated" class="visually-hidden" aria-live="polite"></p>
                     <p id="statsScopeLabel" class="visually-hidden" aria-live="polite"></p>
@@ -122,10 +121,10 @@
                     <a id="reviewLink" href="/review" aria-label="Listening Review" title="Listening Review" data-i18n-attr="aria-label:review.title,title:review.title" class="header-icon-button">
                         <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 7V3m8 4V3M5 11h14M5 5h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 16l2-2 2 2 3-3"/></svg>
                     </a>
-                    <a id="settingsLink" href="/settings" aria-label="设置" title="设置" data-i18n-attr="aria-label:dashboard.settings,title:dashboard.settings" class="header-icon-button">
+                    <a id="settingsLink" href="/settings" aria-label="Settings" title="Settings" data-i18n-attr="aria-label:dashboard.settings,title:dashboard.settings" class="header-icon-button">
                         <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                     </a>
-                    <button id="refreshBtn" type="button" data-i18n-attr="aria-label:dashboard.manualRefresh,title:dashboard.manualRefresh" class="header-icon-button refresh" aria-label="手动刷新" title="手动刷新">
+                    <button id="refreshBtn" type="button" data-i18n-attr="aria-label:dashboard.manualRefresh,title:dashboard.manualRefresh" class="header-icon-button refresh" aria-label="Refresh now" title="Refresh now">
                         <span id="refreshStatusPip" class="refresh-status-pip" hidden aria-hidden="true"></span>
                         <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
                     </button>
@@ -134,7 +133,7 @@
         </header>
 
         <!-- Error banner -->
-        <div id="errorBanner" class="hidden mb-6 px-4 py-3 rounded-xl bg-red-950/50 border border-red-500/20 text-red-300 text-sm flex items-start gap-3" role="alert">
+        <div id="errorBanner" class="hidden mb-6 px-4 py-3 rounded-xl bg-err/10 border border-err/45 text-err text-sm flex items-start gap-3" role="alert">
             <svg class="w-5 h-5 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
             <span id="errorText"></span>
         </div>
@@ -142,19 +141,19 @@
         <aside id="newUserGuide" class="new-user-guide hidden" aria-labelledby="newUserGuideTitle">
             <div aria-hidden="true" class="new-user-guide-icon">♪</div>
             <div>
-                <h2 id="newUserGuideTitle" data-i18n="onboarding.title">开始记录收听数据</h2>
-                <p data-i18n="onboarding.description">连接 Navidrome 服务器并播放音乐；达到最短播放时间后，统计会自动出现在这里。</p>
+                <h2 id="newUserGuideTitle" data-i18n="onboarding.title">Start collecting listening data</h2>
+                <p data-i18n="onboarding.description">Connect a Navidrome server and play music. Statistics appear here after the minimum play time.</p>
             </div>
-            <a href="/settings" data-i18n="onboarding.action">检查服务器设置</a>
+            <a href="/settings" data-i18n="onboarding.action">Check server settings</a>
         </aside>
 
         <!-- Now Playing -->
-        <section class="mb-8" role="region" aria-label="正在播放" data-i18n-attr="aria-label:dashboard.nowPlaying">
-            <div id="nowPlayingPanel" class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5 backdrop-blur-sm">
+        <section class="mb-8" role="region" aria-label="Now Playing" data-i18n-attr="aria-label:dashboard.nowPlaying">
+            <div id="nowPlayingPanel" class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
                 <div class="flex items-center gap-2 mb-4">
-                    <span class="w-2.5 h-2.5 rounded-full bg-mint pulse-dot" aria-hidden="true"></span>
-                    <h2 class="text-sm font-semibold text-slate-300" data-i18n="dashboard.nowPlaying">正在播放</h2>
-                    <span id="nowPlayingCount" class="text-xs text-slate-600 font-mono"></span>
+                    <span class="w-2.5 h-2.5 rounded-full bg-ok pulse-dot" aria-hidden="true"></span>
+                    <h2 class="text-sm font-semibold text-fg-muted" data-i18n="dashboard.nowPlaying">Now Playing</h2>
+                    <span id="nowPlayingCount" class="text-xs text-fg-dim font-mono"></span>
                 </div>
                 <div id="nowPlayingSkeleton" class="space-y-3 hidden" aria-hidden="true">
                     <div class="h-14 skeleton"></div>
@@ -162,66 +161,66 @@
                 </div>
                 <p id="nowPlayingError" class="hidden panel-inline-error" role="status"></p>
                 <ul id="nowPlayingList" class="space-y-2"></ul>
-                <div id="nowPlayingEmpty" class="hidden flex flex-col items-center text-slate-600 text-sm py-6">
+                <div id="nowPlayingEmpty" class="hidden flex flex-col items-center text-fg-dim text-sm py-6">
                     <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
-                    <p data-i18n="empty.nowPlaying">当前没有正在播放的曲目</p>
+                    <p data-i18n="empty.nowPlaying">Nothing is playing right now</p>
                 </div>
                 <p id="nowPlayingSummary" class="visually-hidden"></p>
             </div>
         </section>
 
         <!-- Summary cards -->
-        <section id="summarySection" data-history-analysis class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8" role="region" aria-label="概览统计" data-i18n-attr="aria-label:dashboard.summary">
-            <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 border border-white/5 backdrop-blur-sm">
-                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1" data-i18n="dashboard.totalPlays">总播放次数</p>
-                <p id="statTotalPlays" class="stat-value text-3xl font-bold text-white">—</p>
-                <p id="statTotalPlaysChange" class="text-xs text-slate-600 mt-1 stat-value"></p>
+        <section id="summarySection" data-history-analysis class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8" role="region" aria-label="Overview" data-i18n-attr="aria-label:dashboard.summary">
+            <div class="rounded-2xl bg-surface shadow-panel p-5 border border-line-soft">
+                <p class="text-xs font-medium text-fg-dim uppercase tracking-wider mb-1" data-i18n="dashboard.totalPlays">Total Plays</p>
+                <p id="statTotalPlays" class="stat-value text-3xl font-bold text-fg">—</p>
+                <p id="statTotalPlaysChange" class="text-xs text-fg-dim mt-1 stat-value"></p>
             </div>
-            <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 border border-white/5 backdrop-blur-sm">
-                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1" data-i18n="dashboard.listen">累计收听</p>
-                <p id="statListenTime" class="stat-value text-3xl font-bold text-mint">—</p>
-                <p id="statListenTimeChange" class="text-xs text-slate-600 mt-1 stat-value"></p>
+            <div class="rounded-2xl bg-surface shadow-panel p-5 border border-line-soft">
+                <p class="text-xs font-medium text-fg-dim uppercase tracking-wider mb-1" data-i18n="dashboard.listen">Listening Time</p>
+                <p id="statListenTime" class="stat-value text-3xl font-bold text-ok">—</p>
+                <p id="statListenTimeChange" class="text-xs text-fg-dim mt-1 stat-value"></p>
             </div>
-            <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 border border-white/5 backdrop-blur-sm">
-                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1" data-i18n="dashboard.tracks">曲目数</p>
-                <p id="statUniqueTracks" class="stat-value text-3xl font-bold text-accent-glow">—</p>
-                <p id="statActiveDays" class="text-xs text-slate-600 mt-1 stat-value"></p>
+            <div class="rounded-2xl bg-surface shadow-panel p-5 border border-line-soft">
+                <p class="text-xs font-medium text-fg-dim uppercase tracking-wider mb-1" data-i18n="dashboard.tracks">Unique Tracks</p>
+                <p id="statUniqueTracks" class="stat-value text-3xl font-bold text-brand">—</p>
+                <p id="statActiveDays" class="text-xs text-fg-dim mt-1 stat-value"></p>
             </div>
             <p id="summaryError" class="hidden sm:col-span-3 panel-inline-error" role="status"></p>
             <p id="summaryAria" class="visually-hidden"></p>
         </section>
 
         <!-- Charts -->
-        <section data-history-analysis class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-8" role="region" aria-label="图表" data-i18n-attr="aria-label:dashboard.charts">
-            <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5">
-                <h2 class="text-sm font-semibold text-slate-300 mb-1" data-i18n="dashboard.clients">客户端分布</h2>
-                <p class="text-xs text-slate-600 mb-4" data-i18n="subtitle.byPlays">按播放次数统计</p>
+        <section data-history-analysis class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-8" role="region" aria-label="Charts" data-i18n-attr="aria-label:dashboard.charts">
+            <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                <h2 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.clients">Clients</h2>
+                <p class="text-xs text-fg-dim mb-4" data-i18n="subtitle.byPlays">By play count</p>
                 <div id="playerChartWrap" class="relative">
                     <div id="playerChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                    <div id="playerChart" class="chart-container" role="img" aria-label="客户端分布饼图" data-i18n-attr="aria-label:aria.clients" aria-describedby="playerChartSummary"></div>
-                    <div id="playerChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-slate-600 text-sm">
-                        <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
-                        <span data-i18n="empty.clients">暂无客户端数据</span>
+                    <div id="playerChart" class="chart-container" role="img" aria-label="Client distribution pie chart" data-i18n-attr="aria-label:aria.clients" aria-describedby="playerChartSummary"></div>
+                    <div id="playerChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
+                        <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
+                        <span data-i18n="empty.clients">No client data</span>
                     </div>
                     <div id="playerChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
-                        <span data-i18n="error.section">无法加载此分区。</span>
+                        <span data-i18n="error.section">This section could not be loaded.</span>
                     </div>
                     <p id="playerChartSummary" class="visually-hidden"></p>
                 </div>
                 <div id="playerChartLegend" class="mt-4 hidden text-xs" aria-live="polite"></div>
             </div>
-            <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5">
-                <h2 class="text-sm font-semibold text-slate-300 mb-1" data-i18n="dashboard.transcoding">转码比例</h2>
-                <p class="text-xs text-slate-600 mb-4" data-i18n="subtitle.transcoding">直出与转码</p>
+            <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                <h2 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.transcoding">Transcoding</h2>
+                <p class="text-xs text-fg-dim mb-4" data-i18n="subtitle.transcoding">Direct Play vs Transcoded</p>
                 <div id="transcodingChartWrap" class="relative">
                     <div id="transcodingChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                    <div id="transcodingChart" class="chart-container" role="img" aria-label="转码比例饼图" data-i18n-attr="aria-label:aria.transcoding" aria-describedby="transcodingChartSummary"></div>
-                    <div id="transcodingChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-slate-600 text-sm">
+                    <div id="transcodingChart" class="chart-container" role="img" aria-label="Transcoding ratio pie chart" data-i18n-attr="aria-label:aria.transcoding" aria-describedby="transcodingChartSummary"></div>
+                    <div id="transcodingChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
                         <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"/></svg>
-                        <span data-i18n="empty.transcoding">暂无转码数据</span>
+                        <span data-i18n="empty.transcoding">No transcoding data</span>
                     </div>
                     <div id="transcodingChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
-                        <span data-i18n="error.section">无法加载此分区。</span>
+                        <span data-i18n="error.section">This section could not be loaded.</span>
                     </div>
                     <p id="transcodingChartSummary" class="visually-hidden"></p>
                 </div>
@@ -229,35 +228,35 @@
         </section>
 
         <!-- Hourly & Daily charts -->
-        <section data-history-analysis class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-8" role="region" aria-label="时段与每日趋势" data-i18n-attr="aria-label:dashboard.hourlyDaily">
-            <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5">
-                <h2 class="text-sm font-semibold text-slate-300 mb-1" data-i18n="dashboard.hourly">播放时段分布</h2>
-                <p class="text-xs text-slate-600 mb-4" data-i18n="subtitle.hourly">按一天内各时段播放次数统计</p>
+        <section data-history-analysis class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-8" role="region" aria-label="Hourly and daily trends" data-i18n-attr="aria-label:dashboard.hourlyDaily">
+            <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                <h2 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.hourly">Playback by Hour</h2>
+                <p class="text-xs text-fg-dim mb-4" data-i18n="subtitle.hourly">Play count by hour of day</p>
                 <div id="hourlyChartWrap" class="relative">
                     <div id="hourlyChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                    <div id="hourlyChart" class="chart-container" role="img" aria-label="播放时段分布柱状图" data-i18n-attr="aria-label:aria.hourly" aria-describedby="hourlyChartSummary"></div>
-                    <div id="hourlyChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-slate-600 text-sm">
+                    <div id="hourlyChart" class="chart-container" role="img" aria-label="Playback by hour bar chart" data-i18n-attr="aria-label:aria.hourly" aria-describedby="hourlyChartSummary"></div>
+                    <div id="hourlyChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
                         <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                        <span data-i18n="empty.hourly">暂无时段数据</span>
+                        <span data-i18n="empty.hourly">No hourly data</span>
                     </div>
                     <div id="hourlyChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
-                        <span data-i18n="error.section">无法加载此分区。</span>
+                        <span data-i18n="error.section">This section could not be loaded.</span>
                     </div>
                     <p id="hourlyChartSummary" class="visually-hidden"></p>
                 </div>
             </div>
-            <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5">
-                <h2 class="text-sm font-semibold text-slate-300 mb-1" data-i18n="dashboard.daily">每日播放趋势</h2>
-                <p id="dailyChartSubtitle" class="text-xs text-slate-600 mb-4">最近 30 天每日播放次数</p>
+            <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                <h2 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.daily">Daily Trend</h2>
+                <p id="dailyChartSubtitle" class="text-xs text-fg-dim mb-4">Last 30 days plays per day</p>
                 <div id="dailyChartWrap" class="relative">
                     <div id="dailyChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                    <div id="dailyChart" class="chart-container" role="img" aria-label="每日播放趋势折线图" data-i18n-attr="aria-label:aria.daily" aria-describedby="dailyChartSummary"></div>
-                    <div id="dailyChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-slate-600 text-sm">
+                    <div id="dailyChart" class="chart-container" role="img" aria-label="Daily playback trend line chart" data-i18n-attr="aria-label:aria.daily" aria-describedby="dailyChartSummary"></div>
+                    <div id="dailyChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
                         <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 17l6-6 4 4 8-8M14 7h7v7"/></svg>
-                        <span data-i18n="empty.daily">暂无每日数据</span>
+                        <span data-i18n="empty.daily">No daily data</span>
                     </div>
                     <div id="dailyChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
-                        <span data-i18n="error.section">无法加载此分区。</span>
+                        <span data-i18n="error.section">This section could not be loaded.</span>
                     </div>
                     <p id="dailyChartSummary" class="visually-hidden"></p>
                 </div>
@@ -265,19 +264,19 @@
         </section>
 
         <!-- Weekday x Hour heatmap -->
-        <section data-history-analysis class="mb-8" role="region" aria-label="周时热力图" data-i18n-attr="aria-label:dashboard.heatmap">
-            <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5">
-                <h2 class="text-sm font-semibold text-slate-300 mb-1" data-i18n="dashboard.heatmap">周时热力图</h2>
-                <p class="text-xs text-slate-600 mb-4" data-i18n="subtitle.heatmap">按星期 × 小时统计播放次数（0=周一 … 6=周日）</p>
+        <section data-history-analysis class="mb-8" role="region" aria-label="Weekday × Hour" data-i18n-attr="aria-label:dashboard.heatmap">
+            <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                <h2 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.heatmap">Weekday × Hour</h2>
+                <p class="text-xs text-fg-dim mb-4" data-i18n="subtitle.heatmap">Listening activity by weekday and hour</p>
                 <div id="weekdayHourChartWrap" class="relative">
                     <div id="weekdayHourChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                    <div id="weekdayHourChart" class="chart-container" role="img" aria-label="周时热力图" data-i18n-attr="aria-label:aria.heatmap" aria-describedby="weekdayHourChartSummary"></div>
-                    <div id="weekdayHourChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-slate-600 text-sm">
+                    <div id="weekdayHourChart" class="chart-container" role="img" aria-label="Weekday and hour heatmap" data-i18n-attr="aria-label:aria.heatmap" aria-describedby="weekdayHourChartSummary"></div>
+                    <div id="weekdayHourChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
                         <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                        <span data-i18n="empty.heatmap">暂无热力图数据</span>
+                        <span data-i18n="empty.heatmap">No heatmap data</span>
                     </div>
                     <div id="weekdayHourChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
-                        <span data-i18n="error.section">无法加载此分区。</span>
+                        <span data-i18n="error.section">This section could not be loaded.</span>
                     </div>
                     <p id="weekdayHourChartSummary" class="visually-hidden"></p>
                 </div>
@@ -286,80 +285,80 @@
 
         <!-- Cross-dimensional relationships -->
         <section id="dataRelationsSection" data-history-analysis class="mb-8" role="region"
-            aria-label="交叉分析" data-i18n-attr="aria-label:relations.title">
+            aria-label="Cross analysis" data-i18n-attr="aria-label:relations.title">
             <div class="flex flex-col xl:flex-row xl:items-end xl:justify-between gap-3 mb-4">
                 <div>
-                    <h2 class="text-sm font-semibold text-slate-300" data-i18n="relations.title">交叉分析</h2>
-                    <p id="relationsScope" class="text-xs text-slate-600 mt-1"></p>
+                    <h2 class="text-sm font-semibold text-fg-muted" data-i18n="relations.title">Cross analysis</h2>
+                    <p id="relationsScope" class="text-xs text-fg-dim mt-1"></p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
-                    <div id="relationsDimensionControl" role="group" aria-label="分析维度"
+                    <div id="relationsDimensionControl" role="group" aria-label="Analysis dimension"
                         data-i18n-attr="aria-label:relations.dimension"
-                        class="inline-flex rounded-lg bg-ink-800 border border-white/5 p-0.5 text-xs">
+                        class="inline-flex rounded-lg bg-field border border-line-soft p-0.5 text-xs">
                         <button type="button" data-relations-dimension="artist"
-                            data-i18n="relations.byArtist" class="relations-dimension-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-slate-200 transition-colors focus:outline-none focus:ring-2 focus:ring-accent/50">按艺人</button>
+                            data-i18n="relations.byArtist" class="relations-dimension-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">By artist</button>
                         <button type="button" data-relations-dimension="album"
-                            data-i18n="relations.byAlbum" class="relations-dimension-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-slate-200 transition-colors focus:outline-none focus:ring-2 focus:ring-accent/50">按专辑</button>
+                            data-i18n="relations.byAlbum" class="relations-dimension-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">By album</button>
                         <button type="button" data-relations-dimension="client"
-                            data-i18n="relations.byClient" class="relations-dimension-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-slate-200 transition-colors focus:outline-none focus:ring-2 focus:ring-accent/50">按客户端</button>
+                            data-i18n="relations.byClient" class="relations-dimension-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">By client</button>
                     </div>
-                    <div id="relationsMetricControl" role="group" aria-label="图表指标"
+                    <div id="relationsMetricControl" role="group" aria-label="Chart metric"
                         data-i18n-attr="aria-label:relations.metric"
-                        class="inline-flex rounded-lg bg-ink-800 border border-white/5 p-0.5 text-xs">
+                        class="inline-flex rounded-lg bg-field border border-line-soft p-0.5 text-xs">
                         <button type="button" data-ranking-metric="plays"
-                            data-i18n="metric.plays" class="ranking-metric-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-slate-200 transition-colors focus:outline-none focus:ring-2 focus:ring-accent/50">播放次数</button>
+                            data-i18n="metric.plays" class="ranking-metric-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">Plays</button>
                         <button type="button" data-ranking-metric="listen_time"
-                            data-i18n="metric.listenTime" class="ranking-metric-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-slate-200 transition-colors focus:outline-none focus:ring-2 focus:ring-accent/50">收听时长</button>
+                            data-i18n="metric.listenTime" class="ranking-metric-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">Listening time</button>
                     </div>
                 </div>
             </div>
 
-            <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5 mb-5">
-                <h3 class="text-sm font-semibold text-slate-300 mb-1" data-i18n="relations.trend">随时间变化</h3>
-                <p id="relationTrendSubtitle" class="text-xs text-slate-600 mb-4"></p>
+            <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft mb-5">
+                <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="relations.trend">Over time</h3>
+                <p id="relationTrendSubtitle" class="text-xs text-fg-dim mb-4"></p>
                 <div id="relationTrendChartWrap" class="relative">
                     <div id="relationTrendChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                    <div id="relationTrendChart" class="chart-container" role="img" aria-label="分组时间趋势"
+                    <div id="relationTrendChart" class="chart-container" role="img" aria-label="Grouped time trend"
                         data-i18n-attr="aria-label:relations.ariaTrend" aria-describedby="relationTrendChartSummary"></div>
-                    <div id="relationTrendChartEmpty" class="hidden absolute inset-0 flex items-center justify-center text-slate-600 text-sm">
-                        <span id="relationTrendEmptyText" data-i18n="relations.emptyTrend">当前范围内暂无趋势数据</span>
+                    <div id="relationTrendChartEmpty" class="hidden absolute inset-0 flex items-center justify-center text-fg-dim text-sm">
+                        <span id="relationTrendEmptyText" data-i18n="relations.emptyTrend">No trend data in this range</span>
                     </div>
                     <div id="relationTrendChartError" class="hidden absolute inset-0 flex items-center justify-center text-sm panel-error" role="status">
-                        <span data-i18n="error.section">无法加载此分区。</span>
+                        <span data-i18n="error.section">This section could not be loaded.</span>
                     </div>
                     <p id="relationTrendChartSummary" class="visually-hidden"></p>
                 </div>
             </div>
 
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-5">
-                <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5">
-                    <h3 class="text-sm font-semibold text-slate-300 mb-1" data-i18n="relations.daypart">一天中的分布</h3>
-                    <p id="relationMatrixSubtitle" class="text-xs text-slate-600 mb-4"></p>
+                <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="relations.daypart">Across the day</h3>
+                    <p id="relationMatrixSubtitle" class="text-xs text-fg-dim mb-4"></p>
                     <div id="relationMatrixChartWrap" class="relative">
                         <div id="relationMatrixChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                        <div id="relationMatrixChart" class="chart-container" role="img" aria-label="维度与一天时段热力图"
+                        <div id="relationMatrixChart" class="chart-container" role="img" aria-label="Dimension by daypart heatmap"
                             data-i18n-attr="aria-label:relations.ariaDaypart" aria-describedby="relationMatrixChartSummary"></div>
-                        <div id="relationMatrixChartEmpty" class="hidden absolute inset-0 flex items-center justify-center text-slate-600 text-sm">
-                            <span id="relationMatrixEmptyText" data-i18n="relations.emptyDaypart">当前范围内暂无时段数据</span>
+                        <div id="relationMatrixChartEmpty" class="hidden absolute inset-0 flex items-center justify-center text-fg-dim text-sm">
+                            <span id="relationMatrixEmptyText" data-i18n="relations.emptyDaypart">No daypart data in this range</span>
                         </div>
                         <div id="relationMatrixChartError" class="hidden absolute inset-0 flex items-center justify-center text-sm panel-error" role="status">
-                            <span data-i18n="error.section">无法加载此分区。</span>
+                            <span data-i18n="error.section">This section could not be loaded.</span>
                         </div>
                         <p id="relationMatrixChartSummary" class="visually-hidden"></p>
                     </div>
                 </div>
-                <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5">
-                    <h3 class="text-sm font-semibold text-slate-300 mb-1" data-i18n="relations.comparison">与上周期对比</h3>
-                    <p id="relationComparisonSubtitle" class="text-xs text-slate-600 mb-4"></p>
+                <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="relations.comparison">Current vs previous period</h3>
+                    <p id="relationComparisonSubtitle" class="text-xs text-fg-dim mb-4"></p>
                     <div id="relationComparisonChartWrap" class="relative">
                         <div id="relationComparisonChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                        <div id="relationComparisonChart" class="chart-container" role="img" aria-label="当前与上周期分组对比图"
+                        <div id="relationComparisonChart" class="chart-container" role="img" aria-label="Current and previous period grouped comparison"
                             data-i18n-attr="aria-label:relations.ariaComparison" aria-describedby="relationComparisonChartSummary"></div>
-                        <div id="relationComparisonChartEmpty" class="hidden absolute inset-0 flex items-center justify-center text-slate-600 text-sm px-4 text-center">
-                            <span id="relationComparisonEmptyText" data-i18n="relations.emptyComparison">当前范围内暂无对比数据</span>
+                        <div id="relationComparisonChartEmpty" class="hidden absolute inset-0 flex items-center justify-center text-fg-dim text-sm px-4 text-center">
+                            <span id="relationComparisonEmptyText" data-i18n="relations.emptyComparison">No period comparison data in this range</span>
                         </div>
                         <div id="relationComparisonChartError" class="hidden absolute inset-0 flex items-center justify-center text-sm panel-error" role="status">
-                            <span data-i18n="error.section">无法加载此分区。</span>
+                            <span data-i18n="error.section">This section could not be loaded.</span>
                         </div>
                         <p id="relationComparisonChartSummary" class="visually-hidden"></p>
                     </div>
@@ -368,46 +367,46 @@
         </section>
 
         <!-- Top Artists & Top Albums -->
-        <section data-history-analysis class="mb-8" role="region" aria-label="热门艺人与专辑" data-i18n-attr="aria-label:dashboard.rankings">
+        <section data-history-analysis class="mb-8" role="region" aria-label="Top Artists &amp; Albums" data-i18n-attr="aria-label:dashboard.rankings">
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
-                <h2 class="text-sm font-semibold text-slate-300" data-i18n="dashboard.rankings">热门艺人与专辑</h2>
-                <div role="group" aria-label="榜单指标" data-i18n-attr="aria-label:aria.rankingMetric" id="rankingMetricControl"
-                    class="inline-flex rounded-lg bg-ink-800 border border-white/5 p-0.5 text-xs self-start">
+                <h2 class="text-sm font-semibold text-fg-muted" data-i18n="dashboard.rankings">Top Artists &amp; Albums</h2>
+                <div role="group" aria-label="Ranking metric" data-i18n-attr="aria-label:aria.rankingMetric" id="rankingMetricControl"
+                    class="inline-flex rounded-lg bg-field border border-line-soft p-0.5 text-xs self-start">
                     <button type="button" data-ranking-metric="plays"
-                        data-i18n="metric.plays" class="ranking-metric-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-slate-200 transition-colors focus:outline-none focus:ring-2 focus:ring-accent/50">播放次数</button>
+                        data-i18n="metric.plays" class="ranking-metric-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">Plays</button>
                     <button type="button" data-ranking-metric="listen_time"
-                        data-i18n="metric.listenTime" class="ranking-metric-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-slate-200 transition-colors focus:outline-none focus:ring-2 focus:ring-accent/50">收听时长</button>
+                        data-i18n="metric.listenTime" class="ranking-metric-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">Listening time</button>
                 </div>
             </div>
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5">
-                    <h3 class="text-sm font-semibold text-slate-300 mb-1" data-i18n="dashboard.artists">热门艺人</h3>
-                    <p id="topArtistsSubtitle" class="text-xs text-slate-600 mb-4">按播放次数排名</p>
+                <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.artists">Top Artists</h3>
+                    <p id="topArtistsSubtitle" class="text-xs text-fg-dim mb-4">Ranked by plays</p>
                     <div id="topArtistsChartWrap" class="relative">
                         <div id="topArtistsChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                        <div id="topArtistsChart" class="chart-container ranking-table" role="list" aria-label="热门艺人播放次数排行榜" aria-describedby="topArtistsChartSummary"></div>
-                        <div id="topArtistsChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-slate-600 text-sm">
+                        <div id="topArtistsChart" class="chart-container ranking-table" role="list" aria-label="Top artists by play count" aria-describedby="topArtistsChartSummary"></div>
+                        <div id="topArtistsChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
                             <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
-                            <span data-i18n="empty.artists">暂无艺人数据</span>
+                            <span data-i18n="empty.artists">No artist data</span>
                         </div>
                         <div id="topArtistsChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
-                            <span data-i18n="error.section">无法加载此分区。</span>
+                            <span data-i18n="error.section">This section could not be loaded.</span>
                         </div>
                         <p id="topArtistsChartSummary" class="visually-hidden"></p>
                     </div>
                 </div>
-                <div class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5">
-                    <h3 class="text-sm font-semibold text-slate-300 mb-1" data-i18n="dashboard.albums">热门专辑</h3>
-                    <p id="topAlbumsSubtitle" class="text-xs text-slate-600 mb-4">按播放次数排名</p>
+                <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.albums">Top Albums</h3>
+                    <p id="topAlbumsSubtitle" class="text-xs text-fg-dim mb-4">Ranked by plays</p>
                     <div id="topAlbumsChartWrap" class="relative">
                         <div id="topAlbumsChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                        <div id="topAlbumsChart" class="chart-container ranking-table" role="list" aria-label="热门专辑播放次数排行榜" aria-describedby="topAlbumsChartSummary"></div>
-                        <div id="topAlbumsChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-slate-600 text-sm">
+                        <div id="topAlbumsChart" class="chart-container ranking-table" role="list" aria-label="Top albums by play count" aria-describedby="topAlbumsChartSummary"></div>
+                        <div id="topAlbumsChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
                             <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
-                            <span data-i18n="empty.albums">暂无专辑数据</span>
+                            <span data-i18n="empty.albums">No album data</span>
                         </div>
                         <div id="topAlbumsChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
-                            <span data-i18n="error.section">无法加载此分区。</span>
+                            <span data-i18n="error.section">This section could not be loaded.</span>
                         </div>
                         <p id="topAlbumsChartSummary" class="visually-hidden"></p>
                     </div>
@@ -416,69 +415,69 @@
         </section>
 
         <!-- Server sources -->
-        <section data-history-analysis class="rounded-2xl bg-ink-900/80 shadow-card p-5 sm:p-6 border border-white/5 mb-8" role="region" aria-label="服务器来源分析" data-i18n-attr="aria-label:aria.serverSources">
+        <section data-history-analysis class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft mb-8" role="region" aria-label="Server source analysis" data-i18n-attr="aria-label:aria.serverSources">
             <div class="flex items-center justify-between gap-3 mb-1">
-                <h2 class="text-sm font-semibold text-slate-300" data-i18n="dashboard.sources">服务器来源</h2>
-                <span class="text-xs text-slate-600" data-i18n="subtitle.currentWindow">按当前统计窗口</span>
+                <h2 class="text-sm font-semibold text-fg-muted" data-i18n="dashboard.sources">Server Sources</h2>
+                <span class="text-xs text-fg-dim" data-i18n="subtitle.currentWindow">Current statistics range</span>
             </div>
-            <p class="text-xs text-slate-600 mb-4" data-i18n="subtitle.serverBreakdown">不同 Navidrome 服务器的播放次数与收听时长</p>
+            <p class="text-xs text-fg-dim mb-4" data-i18n="subtitle.serverBreakdown">Play count and listening time by Navidrome server</p>
             <div id="serverSourcePanel" class="relative min-h-[3rem]">
                 <div id="serverSourceBreakdown" class="source-breakdown text-sm"></div>
-                <div id="serverSourceEmpty" class="hidden text-slate-600 text-sm">
-                    <span data-i18n="source.empty">暂无服务器来源数据</span>
+                <div id="serverSourceEmpty" class="hidden text-fg-dim text-sm">
+                    <span data-i18n="source.empty">No server source data</span>
                 </div>
                 <div id="serverSourceError" class="hidden panel-inline-error" role="status">
-                    <span data-i18n="error.section">无法加载此分区。</span>
+                    <span data-i18n="error.section">This section could not be loaded.</span>
                 </div>
                 <p id="serverSourceSummary" class="visually-hidden"></p>
             </div>
         </section>
 
         <!-- Recent plays -->
-        <section class="history-section rounded-2xl bg-ink-900/80 shadow-card border border-white/5" role="region" aria-label="播放历史" data-i18n-attr="aria-label:dashboard.history">
-            <div class="px-5 sm:px-6 py-5 border-b border-white/5">
+        <section class="history-section rounded-2xl bg-surface shadow-panel border border-line-soft" role="region" aria-label="Recent Plays" data-i18n-attr="aria-label:dashboard.history">
+            <div class="px-5 sm:px-6 py-5 border-b border-line-soft">
                 <div class="flex items-center justify-between gap-3">
-                    <h2 class="text-sm font-semibold text-slate-300" data-i18n="dashboard.history">最近播放</h2>
+                    <h2 class="text-sm font-semibold text-fg-muted" data-i18n="dashboard.history">Recent Plays</h2>
                     <div class="history-header-actions">
-                        <a id="historyLink" href="/history" class="text-xs text-slate-400 hover:text-slate-200 focus:outline-none focus:ring-2 focus:ring-accent/50 rounded" data-i18n="listens.open">View all</a>
+                        <a id="historyLink" href="/history" class="text-xs text-fg-muted hover:text-fg focus:outline-none focus:ring-2 focus:ring-[var(--focus)] rounded" data-i18n="listens.open">View all</a>
                         <div class="filter-control history-insight" id="playAccountingControl">
-                            <button id="playAccountingButton" type="button" class="header-icon-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="playAccountingPanel" data-i18n-attr="aria-label:insight.shortPlaysLabel,title:insight.shortPlaysLabel" aria-label="播放计入说明" title="播放计入说明">
+                            <button id="playAccountingButton" type="button" class="header-icon-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="playAccountingPanel" data-i18n-attr="aria-label:insight.shortPlaysLabel,title:insight.shortPlaysLabel" aria-label="Playback attempt details" title="Playback attempt details">
                                 <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-width="1.8"/><path stroke-linecap="round" stroke-width="1.8" d="M12 10.5V16"/><circle cx="12" cy="7.5" r="1" fill="currentColor" stroke="none"/></svg>
                             </button>
                             <div id="playAccountingPanel" class="filter-popover play-accounting-popover hidden" role="dialog" aria-labelledby="playAccountingTitle">
                                 <div class="play-accounting-header">
-                                    <h3 id="playAccountingTitle" class="play-accounting-title" data-i18n="insight.shortPlaysTitle">未达到计入阈值的播放尝试</h3>
-                                    <button id="playAccountingClose" type="button" class="play-accounting-close" data-i18n-attr="aria-label:insight.close" aria-label="关闭">
+                                    <h3 id="playAccountingTitle" class="play-accounting-title" data-i18n="insight.shortPlaysTitle">Playback attempts below the counting threshold</h3>
+                                    <button id="playAccountingClose" type="button" class="play-accounting-close" data-i18n-attr="aria-label:insight.close" aria-label="Close">
                                         <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-width="1.8" d="m7 7 10 10M17 7 7 17"/></svg>
                                     </button>
                                 </div>
                                 <div id="playAccountingStatus" class="play-accounting-body" aria-live="polite">
-                                    <p id="playAccountingLoading" class="play-accounting-state" data-i18n="insight.shortPlaysLoading">正在加载播放尝试…</p>
+                                    <p id="playAccountingLoading" class="play-accounting-state" data-i18n="insight.shortPlaysLoading">Loading playback attempts…</p>
                                     <div id="playAccountingContent" class="hidden">
                                         <p id="playAccountingValue" class="play-accounting-value"></p>
-                                        <p class="play-accounting-description" data-i18n="insight.shortPlaysDescription">这些会话在达到计入阈值前结束，因此未计入播放次数。</p>
+                                        <p class="play-accounting-description" data-i18n="insight.shortPlaysDescription">These sessions ended before reaching the play threshold and were not counted as plays.</p>
                                     </div>
-                                    <p id="playAccountingEmpty" class="play-accounting-state hidden" data-i18n="insight.shortPlaysEmpty">当前筛选范围内暂无播放尝试。</p>
+                                    <p id="playAccountingEmpty" class="play-accounting-state hidden" data-i18n="insight.shortPlaysEmpty">No playback attempts match the current filters.</p>
                                     <div id="playAccountingError" class="play-accounting-state hidden" role="status">
-                                        <p data-i18n="insight.shortPlaysError">暂时无法加载播放尝试。</p>
-                                        <button id="playAccountingRetry" type="button" class="play-accounting-retry" data-i18n="insight.retry">重试</button>
+                                        <p data-i18n="insight.shortPlaysError">Playback attempt details are temporarily unavailable.</p>
+                                        <button id="playAccountingRetry" type="button" class="play-accounting-retry" data-i18n="insight.retry">Retry</button>
                                     </div>
                                 </div>
                             </div>
                         </div>
                         <div class="filter-control columns" id="historyColumnsControl" data-history-content>
-                            <button id="historyColumnsButton" type="button" class="header-icon-button" aria-haspopup="true" aria-expanded="false" aria-controls="historyColumnsPanel" data-i18n-attr="aria-label:history.columns,title:history.columns" aria-label="列设置" title="列设置">
+                            <button id="historyColumnsButton" type="button" class="header-icon-button" aria-haspopup="true" aria-expanded="false" aria-controls="historyColumnsPanel" data-i18n-attr="aria-label:history.columns,title:history.columns" aria-label="Columns" title="Columns">
                                 <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 6h18M3 12h18M3 18h18"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 3v18"/></svg>
                             </button>
-                            <div id="historyColumnsPanel" class="filter-popover hidden" role="group" aria-label="列设置" data-i18n-attr="aria-label:history.columns"></div>
+                            <div id="historyColumnsPanel" class="filter-popover hidden" role="group" aria-label="Columns" data-i18n-attr="aria-label:history.columns"></div>
                         </div>
                     </div>
                 </div>
-                <p class="text-xs text-slate-600 mt-0.5" data-history-content data-i18n="subtitle.history">按最近播放时间排序，重复收听会累加 Plays</p>
+                <p class="text-xs text-fg-dim mt-0.5" data-history-content data-i18n="subtitle.history">Sorted by most recent play; repeated listening adds to Plays</p>
             </div>
             <div id="historyTableWrap" class="history-table-wrap relative" data-history-content>
                 <table class="history-table text-sm">
-                    <caption class="sr-only" data-i18n="history.caption">播放历史记录表</caption>
+                    <caption class="sr-only" data-i18n="history.caption">Playback history table</caption>
                     <colgroup>
                         <col class="history-col-user">
                         <col class="history-col-track">
@@ -488,24 +487,24 @@
                         <col class="history-col-count">
                     </colgroup>
                     <thead>
-                        <tr class="text-left text-xs font-medium text-slate-500 uppercase tracking-wider bg-ink-800/50">
-                            <th scope="col" class="history-cell-user" data-i18n="history.user">用户</th>
-                            <th scope="col" class="history-cell-title" data-i18n="history.track">曲目</th>
-                            <th scope="col" class="history-cell-artist" data-i18n="history.artist">艺人</th>
-                            <th scope="col" class="history-cell-album" data-i18n="history.album">专辑</th>
-                            <th scope="col" class="history-cell-played" data-i18n="history.lastPlayed">最近播放</th>
-                            <th scope="col" class="history-cell-count text-right" data-i18n="history.plays">播放次数</th>
+                        <tr class="text-left text-xs font-medium text-fg-dim uppercase tracking-wider bg-field">
+                            <th scope="col" class="history-cell-user" data-i18n="history.user">User</th>
+                            <th scope="col" class="history-cell-title" data-i18n="history.track">Track</th>
+                            <th scope="col" class="history-cell-artist" data-i18n="history.artist">Artist</th>
+                            <th scope="col" class="history-cell-album" data-i18n="history.album">Album</th>
+                            <th scope="col" class="history-cell-played" data-i18n="history.lastPlayed">Last played</th>
+                            <th scope="col" class="history-cell-count text-right" data-i18n="history.plays">Plays</th>
                         </tr>
                     </thead>
                     <tbody id="historyTable">
                     </tbody>
                 </table>
-                <div id="historyEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-slate-600 text-sm px-4">
-                    <p data-i18n="history.empty">暂无播放记录</p>
-                    <p class="text-xs text-slate-700 mt-1" data-i18n="history.emptyHint">开始播放音乐，达到当前配置的计入阈值后会被记录。</p>
+                <div id="historyEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm px-4">
+                    <p data-i18n="history.empty">No playback records</p>
+                    <p class="text-xs text-fg-dim mt-1" data-i18n="history.emptyHint">Start playing music; plays count after the configured play threshold.</p>
                 </div>
                 <div id="historyError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error px-4" role="status">
-                    <span data-i18n="error.section">无法加载此分区。</span>
+                    <span data-i18n="error.section">This section could not be loaded.</span>
                 </div>
                 <p id="historySummary" class="visually-hidden"></p>
             </div>
@@ -516,7 +515,7 @@
                 <span class="app-footer-brand">Navidrome Stat</span>
                 <span class="app-footer-ver" data-app-version></span>
             </span>
-            <nav class="app-footer-links" aria-label="项目链接" data-i18n-attr="aria-label:aria.footerLinks">
+            <nav class="app-footer-links" aria-label="Project links" data-i18n-attr="aria-label:aria.footerLinks">
                 <a class="app-footer-support" id="footerSupportLink" href="/settings#supporter"><svg class="vinyl-glyph" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.75" fill="#111620" stroke="currentColor" stroke-opacity="0.56" stroke-width="1"/><circle cx="8" cy="8" r="5.05" stroke="#ffffff" stroke-opacity="0.16" stroke-width="0.65"/><path d="M 4.15 5.05 A 4.85 4.85 0 0 1 10.95 4.15" stroke="#ffffff" stroke-opacity="0.36" stroke-width="0.9" stroke-linecap="round"/><path d="M 11.85 10.95 A 4.85 4.85 0 0 1 5.05 11.85" stroke="#ffffff" stroke-opacity="0.28" stroke-width="0.85" stroke-linecap="round"/><circle cx="8" cy="8" r="2.85" fill="currentColor"/><circle cx="8" cy="8" r="0.82" fill="#111620"/></svg><span id="footerSupportLabel" data-i18n="footer.support">Support Navidrome Stat</span></a>
                 <a href="https://github.com/StepaniaH/navidrome-stat" target="_blank" rel="noopener noreferrer">GitHub</a>
                 <a href="https://github.com/StepaniaH/navidrome-stat/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT</a>
@@ -526,7 +525,7 @@
 
     <div id="entityDetailLayer" class="entity-detail-layer hidden" aria-hidden="true">
         <button id="entityDetailBackdrop" type="button" class="entity-detail-backdrop" tabindex="-1"
-            aria-label="关闭详情" data-i18n-attr="aria-label:entity.close"></button>
+            aria-label="Close details" data-i18n-attr="aria-label:entity.close"></button>
         <aside id="entityDetailPanel" class="entity-detail-panel" role="dialog" aria-modal="true"
             aria-labelledby="entityDetailName" tabindex="-1">
             <header class="entity-detail-header">
@@ -534,19 +533,19 @@
                     <span id="entityDetailCoverFallback">?</span>
                 </div>
                 <div class="entity-detail-heading">
-                    <p id="entityDetailType" class="entity-detail-eyebrow">艺人详情</p>
+                    <p id="entityDetailType" class="entity-detail-eyebrow">Artist details</p>
                     <h2 id="entityDetailName" class="entity-detail-name">—</h2>
                     <p id="entityDetailArtist" class="entity-detail-artist hidden"></p>
-                    <div id="entityDetailScope" class="entity-detail-scope" aria-label="当前统计范围"
+                    <div id="entityDetailScope" class="entity-detail-scope" aria-label="Current statistics scope"
                         data-i18n-attr="aria-label:entity.scope"></div>
                 </div>
                 <div class="entity-detail-actions">
                     <button id="entityDetailCopy" type="button" class="entity-detail-action">
                         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M8 8h10a2 2 0 012 2v8a2 2 0 01-2 2H8a2 2 0 01-2-2V10a2 2 0 012-2zM16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2"/></svg>
-                        <span data-i18n="entity.copyLink">复制链接</span>
+                        <span data-i18n="entity.copyLink">Copy link</span>
                     </button>
                     <button id="entityDetailClose" type="button" class="entity-detail-icon-action"
-                        aria-label="关闭详情" title="关闭详情"
+                        aria-label="Close details" title="Close details"
                         data-i18n-attr="aria-label:entity.close,title:entity.close">
                         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 6l12 12M18 6L6 18"/></svg>
                     </button>
@@ -555,44 +554,44 @@
 
             <div id="entityDetailLoading" class="entity-detail-state" role="status">
                 <div class="entity-detail-loading-mark skeleton" aria-hidden="true"></div>
-                <p data-i18n="entity.loading">正在加载详情…</p>
+                <p data-i18n="entity.loading">Loading details…</p>
             </div>
             <div id="entityDetailError" class="entity-detail-state hidden" role="alert">
-                <p id="entityDetailErrorText" data-i18n="entity.loadError">无法加载详情。</p>
-                <button id="entityDetailRetry" type="button" class="entity-detail-retry" data-i18n="entity.retry">重试</button>
+                <p id="entityDetailErrorText" data-i18n="entity.loadError">Unable to load details.</p>
+                <button id="entityDetailRetry" type="button" class="entity-detail-retry" data-i18n="entity.retry">Retry</button>
             </div>
 
             <div id="entityDetailContent" class="entity-detail-content hidden">
-                <section class="entity-detail-summary" aria-label="详情概览" data-i18n-attr="aria-label:entity.overview">
+                <section class="entity-detail-summary" aria-label="Detail overview" data-i18n-attr="aria-label:entity.overview">
                     <article class="entity-detail-stat">
-                        <span data-i18n="entity.totalPlays">播放次数</span>
+                        <span data-i18n="entity.totalPlays">Plays</span>
                         <strong id="entityDetailPlays" class="stat-value">—</strong>
                     </article>
                     <article class="entity-detail-stat">
-                        <span data-i18n="entity.listenTime">收听时长</span>
+                        <span data-i18n="entity.listenTime">Listening time</span>
                         <strong id="entityDetailListen" class="stat-value">—</strong>
                     </article>
                     <article class="entity-detail-stat">
-                        <span data-i18n="entity.averagePlay">平均单次收听</span>
+                        <span data-i18n="entity.averagePlay">Average per play</span>
                         <strong id="entityDetailAverage" class="stat-value">—</strong>
                     </article>
                     <article class="entity-detail-stat">
-                        <span data-i18n="entity.uniqueTracks">曲目数</span>
+                        <span data-i18n="entity.uniqueTracks">Unique tracks</span>
                         <strong id="entityDetailTracks" class="stat-value">—</strong>
                     </article>
                     <article class="entity-detail-stat">
-                        <span data-i18n="entity.firstPlayed">首次播放</span>
+                        <span data-i18n="entity.firstPlayed">First played</span>
                         <strong id="entityDetailFirst">—</strong>
                     </article>
                     <article class="entity-detail-stat">
-                        <span data-i18n="entity.lastPlayed">最近播放</span>
+                        <span data-i18n="entity.lastPlayed">Last played</span>
                         <strong id="entityDetailLast">—</strong>
                     </article>
                 </section>
 
-                <section class="entity-rank-card" aria-label="排名变化" data-i18n-attr="aria-label:entity.rankChange">
+                <section class="entity-rank-card" aria-label="Rank change" data-i18n-attr="aria-label:entity.rankChange">
                     <div>
-                        <span class="entity-rank-label" data-i18n="entity.currentRank">当前排名</span>
+                        <span class="entity-rank-label" data-i18n="entity.currentRank">Current rank</span>
                         <strong id="entityDetailCurrentRank" class="entity-rank-value stat-value">—</strong>
                     </div>
                     <div class="entity-rank-copy">
@@ -604,50 +603,50 @@
                 <section class="entity-detail-section">
                     <div class="entity-detail-section-heading">
                         <div>
-                            <h3 data-i18n="entity.trend">播放与收听趋势</h3>
-                            <p data-i18n="entity.trendSubtitle">按当前统计范围的本地日期</p>
+                            <h3 data-i18n="entity.trend">Play &amp; listening trend</h3>
+                            <p data-i18n="entity.trendSubtitle">Local dates in the current scope</p>
                         </div>
                     </div>
                     <div id="entityTrendChart" class="entity-trend-chart" role="img"
-                        aria-label="播放与收听趋势" data-i18n-attr="aria-label:entity.trend"></div>
-                    <p id="entityTrendEmpty" class="entity-detail-empty hidden" data-i18n="entity.trendEmpty">当前范围内暂无趋势数据。</p>
+                        aria-label="Play &amp; listening trend" data-i18n-attr="aria-label:entity.trend"></div>
+                    <p id="entityTrendEmpty" class="entity-detail-empty hidden" data-i18n="entity.trendEmpty">No trend data in this scope.</p>
                     <p id="entityTrendSummary" class="visually-hidden"></p>
                 </section>
 
                 <div class="entity-detail-columns">
                     <section class="entity-detail-section">
                         <div class="entity-detail-section-heading">
-                            <h3 data-i18n="entity.topTracks">热门曲目</h3>
+                            <h3 data-i18n="entity.topTracks">Top tracks</h3>
                         </div>
                         <ol id="entityTopTracks" class="entity-detail-list"></ol>
-                        <p id="entityTopTracksEmpty" class="entity-detail-empty hidden" data-i18n="entity.topTracksEmpty">当前范围内暂无曲目。</p>
+                        <p id="entityTopTracksEmpty" class="entity-detail-empty hidden" data-i18n="entity.topTracksEmpty">No tracks in this scope.</p>
                     </section>
                     <section class="entity-detail-section">
                         <div class="entity-detail-section-heading">
-                            <h3 data-i18n="entity.recentPlays">最近播放</h3>
+                            <h3 data-i18n="entity.recentPlays">Recent plays</h3>
                         </div>
                         <ol id="entityRecentPlays" class="entity-detail-list"></ol>
-                        <p id="entityRecentPlaysEmpty" class="entity-detail-empty hidden" data-i18n="entity.recentEmpty">当前范围内暂无最近播放。</p>
+                        <p id="entityRecentPlaysEmpty" class="entity-detail-empty hidden" data-i18n="entity.recentEmpty">No recent plays in this scope.</p>
                     </section>
                 </div>
             </div>
         </aside>
     </div>
 
-    <div id="loginOverlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-ink-950/90 backdrop-blur-sm px-4" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
-        <form id="loginForm" class="w-full max-w-sm rounded-2xl bg-ink-900 border border-white/10 shadow-card p-6 space-y-4">
+    <div id="loginOverlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-sm px-4" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+        <form id="loginForm" class="w-full max-w-sm rounded-2xl bg-surface border border-line shadow-panel p-6 space-y-4">
             <div>
-                <h2 id="loginTitle" class="text-lg font-semibold text-white" data-i18n="auth.title">需要访问令牌</h2>
-                <p class="text-sm text-slate-400 mt-1" data-i18n="auth.description">输入管理员配置的访问令牌以查看统计数据。</p>
+                <h2 id="loginTitle" class="text-lg font-semibold text-fg" data-i18n="auth.title">Access token required</h2>
+                <p class="text-sm text-fg-muted mt-1" data-i18n="auth.description">Enter the access token configured for this Navidrome Stat instance.</p>
             </div>
             <label class="block">
-                <span class="text-xs text-slate-500 uppercase tracking-wider" data-i18n="auth.token">访问令牌</span>
+                <span class="text-xs text-fg-dim uppercase tracking-wider" data-i18n="auth.token">Access token</span>
                 <input id="loginToken" type="password" autocomplete="current-password" required
-                    class="mt-2 w-full rounded-lg bg-ink-800 border border-white/10 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-accent/50" />
+                    class="mt-2 w-full rounded-lg bg-field border border-line px-3 py-2 text-sm text-fg focus:outline-none focus:ring-2 focus:ring-[var(--focus)]" />
             </label>
-            <p id="loginError" class="hidden text-sm text-red-400" role="alert"></p>
-            <button type="submit" class="w-full rounded-lg bg-accent hover:bg-accent-dim text-white text-sm font-medium py-2.5 transition-colors" data-i18n="auth.login">
-                登录
+            <p id="loginError" class="hidden text-sm text-err" role="alert"></p>
+            <button type="submit" class="w-full rounded-lg bg-brand hover:bg-brand-strong text-on-brand text-sm font-medium py-2.5 transition-colors" data-i18n="auth.login">
+                Log in
             </button>
         </form>
     </div>

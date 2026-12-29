@@ -3,14 +3,19 @@ import { createLoginController } from './auth.js';
 import { UNAUTHORIZED_EVENT } from './http.js';
 import { readPreference } from './prefs.js';
 import { createI18n } from '../localization.js';
-import { pageMessages } from './i18n/index.js';
+import { ensureLocaleLoaded, loadPageMessages } from './i18n/index.js';
 import { createThemeTokens } from './charts.js';
 import { albumCoverUrl, coverArtUrl, entityDetailUrl, formatDuration, formatRecordedDuration } from './format.js';
 import { createListbox } from './listbox.js';
 import { THEME_CHANGE_EVENT } from '../theme-bootstrap.js';
 import { SUPPORTER_SYNC_STORAGE_KEY, fetchAppInfo } from './app-info.js';
 
-const i18n = createI18n({ messages: pageMessages('dashboard', 'review'), fallbackLocale: 'en' });
+const initialLocale = readPreference('navidrome-language', 'en');
+const i18n = createI18n({
+    messages: await loadPageMessages(initialLocale, 'dashboard', 'review'),
+    fallbackLocale: 'en',
+    initialLocale,
+});
 const t = (key, values) => i18n.t(key, values);
 const num = (value) => i18n.formatNumber(value);
 
@@ -543,8 +548,10 @@ document.addEventListener('visibilitychange', () => {
     }
 });
 
-function localize() {
-    i18n.setLocale(readPreference('navidrome-language', 'en'), { persist: false, translateDom: false });
+async function localize() {
+    const nextLocale = readPreference('navidrome-language', 'en');
+    await ensureLocaleLoaded(i18n, nextLocale, 'dashboard', 'review');
+    i18n.setLocale(nextLocale, { persist: false, translateDom: false });
     i18n.translate();
     fillMonthSelect();
     if (lastReview) {
@@ -561,9 +568,9 @@ function setReviewMetric(metric) {
     document.querySelectorAll('#reviewMetricControl [data-review-metric]').forEach((btn) => {
         const active = btn.dataset.reviewMetric === metric;
         btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-        btn.classList.toggle('bg-accent', active);
-        btn.classList.toggle('text-white', active);
-        btn.classList.toggle('text-slate-400', !active);
+        btn.classList.toggle('bg-brand', active);
+        btn.classList.toggle('text-on-brand', active);
+        btn.classList.toggle('text-fg-muted', !active);
     });
     renderSupporterSeal();
     if (lastReview && lastReview.total_plays > 0) renderCharts(lastReview);
@@ -578,15 +585,13 @@ document.querySelectorAll('[data-review-period]').forEach((button) => {
 });
 
 async function bootstrap() {
-    localize();
+    await localize();
     updateReviewUrl();
     fillYearSelect();
     fillMonthSelect();
     setReviewPeriod(currentPeriod, { reload: false });
     initCharts();
-    window.addEventListener('resize', () => {
-        [monthlyChart, hourlyChart, weekdayChart].forEach((chart) => chart && chart.resize());
-    });
+    window.addEventListener('resize', resizeCharts);
     refreshSupporterSummary();
     await loadReview();
 }

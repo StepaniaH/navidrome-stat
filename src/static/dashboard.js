@@ -1,4 +1,4 @@
-import { pageMessages } from './js/i18n/index.js';
+import { ensureLocaleLoaded, loadPageMessages } from './js/i18n/index.js';
 import { createI18n } from './localization.js';
 import { SUPPORTER_SYNC_STORAGE_KEY, applyAppVersion } from './js/app-info.js';
 import { syncSupporterPlate } from './js/supporter-ui.js';
@@ -231,16 +231,21 @@ import {
     window.addEventListener(THEME_CHANGE_EVENT, applyChartTheme);
 
 
+    const initialLocale = readPreference('navidrome-language', 'en');
     const dashboardI18n = createI18n({
-        messages: pageMessages('dashboard', 'review'),
+        messages: await loadPageMessages(initialLocale, 'dashboard', 'review'),
         fallbackLocale: 'en',
+        initialLocale,
     });
-    function translateDashboard() {
-        dashboardI18n.setLocale(
-            readPreference('navidrome-language', 'en'),
-            { persist: false, translateDom: false },
-        );
+    let localeChangeSeq = 0;
+    async function translateDashboard() {
+        const seq = ++localeChangeSeq;
+        const target = readPreference('navidrome-language', 'en');
+        await ensureLocaleLoaded(dashboardI18n, target, 'dashboard', 'review');
+        if (seq !== localeChangeSeq) return false;
+        dashboardI18n.setLocale(target, { persist: false, translateDom: false });
         dashboardI18n.translate();
+        return true;
     }
     function dashboardMessage(key, values = {}) { return dashboardI18n.t(key, values); }
     function dashboardNumber(value) { return dashboardI18n.formatNumber(value); }
@@ -260,8 +265,9 @@ import {
         formatNumber: dashboardNumber,
         getScope: captureStatsRequestState,
     });
-    function refreshDashboardLanguage() {
-        translateDashboard();
+    async function refreshDashboardLanguage() {
+        const applied = await translateDashboard();
+        if (!applied) return;
         syncDashboardSupporter();
         setStatus('loading', dashboardMessage('status.syncing'));
         setActiveStatsWindowButton(statsDays);
@@ -296,7 +302,7 @@ import {
         if (refreshBtn) refreshBtn.title = `${baseLabel} · ${updatedText}`;
     }
 
-    translateDashboard();
+    dashboardI18n.translate();
     window.addEventListener(UNAUTHORIZED_EVENT, () => {
         showLogin(hasLoadedOnce ? dashboardMessage('auth.expired') : undefined);
     });
@@ -321,10 +327,10 @@ import {
             }
         }
         dot.className = 'dashboard-live-dot ';
-        if (state === 'ok') dot.className += 'bg-mint pulse-dot';
-        else if (state === 'error') dot.className += 'bg-red-400';
-        else if (state === 'loading') dot.className += 'bg-accent animate-pulse';
-        else dot.className += 'bg-slate-600';
+        if (state === 'ok') dot.className += 'bg-ok pulse-dot';
+        else if (state === 'error') dot.className += 'bg-err';
+        else if (state === 'loading') dot.className += 'bg-brand animate-pulse';
+        else dot.className += 'bg-fg-dim';
 
         if (pipEl) {
             const effectivePip = pip !== 'none'
@@ -850,7 +856,8 @@ import {
             lastUpdatedAt = new Date();
             syncRefreshTooltip();
         } catch (error) {
-            if (isAbortError(error) || generation !== statsRequestGeneration) return;
+            if (isAbortError(error) || error instanceof UnauthorizedError
+                || generation !== statsRequestGeneration) return;
             await collectionRequest;
             if (generation !== statsRequestGeneration || controller.signal.aborted) return;
             renderCollectionStatus();
@@ -893,9 +900,9 @@ import {
         document.querySelectorAll('.ranking-metric-btn').forEach((btn) => {
             const active = btn.dataset.rankingMetric === metric;
             btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-            btn.classList.toggle('bg-accent', active);
-            btn.classList.toggle('text-white', active);
-            btn.classList.toggle('text-slate-400', !active);
+            btn.classList.toggle('bg-brand', active);
+            btn.classList.toggle('text-on-brand', active);
+            btn.classList.toggle('text-fg-muted', !active);
         });
         ['topArtistsSubtitle', 'topAlbumsSubtitle'].forEach((id) => {
             const element = document.getElementById(id);
@@ -1066,13 +1073,13 @@ import {
         }
     });
 
-    window.addEventListener('storage', (event) => {
+    window.addEventListener('storage', async (event) => {
         if (event.key === SUPPORTER_SYNC_STORAGE_KEY) {
             refreshAppInfo({ force: true });
             return;
         }
         if (event.key !== 'navidrome-language') return;
-        refreshDashboardLanguage();
+        await refreshDashboardLanguage();
         fetchStats();
         nowPlaying.refresh();
     });
@@ -1084,7 +1091,6 @@ import {
 
     async function bootstrap() {
         try {
-            refreshAppInfo();
             const statusRes = await apiFetch('/api/auth/status');
             if (statusRes.ok) {
                 const statusData = await statusRes.json();
@@ -1096,23 +1102,18 @@ import {
             console.warn('Unable to read auth status', error);
         }
 
-        if (authRequired) {
-            try {
-                await apiFetch('/api/stats/dashboard?days=30');
-            } catch (error) {
-                if (error instanceof UnauthorizedError) return;
-                throw error;
-            }
-            if (!login.isHidden()) {
-                return;
-            }
+        if (authRequired && !accessLevel) {
+            showLogin();
+            return;
         }
 
+        refreshAppInfo();
         await Promise.all([
             Promise.allSettled([fetchUserOptions(), fetchDashboardDiagnostics()]),
             fetchStats(),
             nowPlaying.refresh(),
         ]);
+        if (!login.isHidden()) return;
         if (lastStatsSnapshot) {
             history.render(lastStatsSnapshot.history, { showSources: !selectedSourceId });
             history.updateFirstUse(lastStatsSnapshot);

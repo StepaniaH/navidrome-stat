@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+import { test, expect } from "@playwright/test";
 
 test("API reference loads, expands, and filters the runtime schema", async ({ page }) => {
   await page.goto("/docs");

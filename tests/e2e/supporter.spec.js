@@ -1,7 +1,9 @@
-const fs = require("node:fs");
-const path = require("node:path");
-const { test, expect } = require("@playwright/test");
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { test, expect } from "@playwright/test";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ORIGIN = "http://127.0.0.1:39424";
 const VECTORS_PATH = path.resolve(__dirname, "..", "supporter_vectors.py");
 const VECTORS_SOURCE = fs.readFileSync(VECTORS_PATH, "utf8");

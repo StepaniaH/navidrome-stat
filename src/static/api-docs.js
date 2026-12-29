@@ -14,10 +14,24 @@
     }
 
     function schemaLabel(schema) {
-        if (!schema) return 'value';
+        if (!schema || typeof schema !== 'object') return 'value';
+        if (Array.isArray(schema.anyOf) && schema.anyOf.length) {
+            return schema.anyOf.map(schemaLabel).join(' | ');
+        }
+        if (Array.isArray(schema.oneOf) && schema.oneOf.length) {
+            return schema.oneOf.map(schemaLabel).join(' | ');
+        }
         if (schema.$ref) return schema.$ref.split('/').pop();
         if (schema.type === 'array') return `array<${schemaLabel(schema.items)}>`;
-        return schema.type || 'value';
+        if (Array.isArray(schema.enum) && schema.enum.length) {
+            const values = schema.enum.map((item) => JSON.stringify(item)).join(' | ');
+            return schema.type ? `${schema.type} (${values})` : values;
+        }
+        if (Array.isArray(schema.type)) return schema.type.join(' | ');
+        if (schema.type) {
+            return schema.format ? `${schema.type} (${schema.format})` : schema.type;
+        }
+        return 'value';
     }
 
     function appendList(section, heading, entries) {
@@ -40,7 +54,14 @@
         methodLabel.dataset.method = method;
         summary.appendChild(methodLabel);
         summary.appendChild(createElement('code', 'api-path', path));
-        summary.appendChild(createElement('span', 'api-summary', operation.summary || operation.operationId || ''));
+        const summaryLine = createElement('span', 'api-summary');
+        const summaryText = operation.summary || operation.operationId || '';
+        if (summaryText) summaryLine.appendChild(document.createTextNode(summaryText));
+        if (operation.deprecated === true) {
+            summaryLine.appendChild(createElement('span', 'api-deprecated', 'Deprecated'));
+            endpoint.classList.add('is-deprecated');
+        }
+        summary.appendChild(summaryLine);
         endpoint.appendChild(summary);
 
         const detail = createElement('div', 'api-detail');
@@ -74,6 +95,7 @@
             operation.summary,
             operation.description,
             operation.operationId,
+            operation.deprecated === true ? 'deprecated' : '',
             ...(operation.tags || []),
         ].filter(Boolean).join(' ').toLocaleLowerCase();
         return endpoint;
@@ -98,6 +120,9 @@
         if (path.startsWith('/api/privacy')) return 'Privacy';
         if (path.startsWith('/api/auth')) return 'Authentication';
         if (path.startsWith('/api/servers') || path.startsWith('/api/source')) return 'Connections';
+        if (path.startsWith('/api/supporter')) return 'Supporter';
+        if (path.startsWith('/1/')) return 'ListenBrainz';
+        if (path === '/api/about' || path === '/api/diagnostics') return 'System';
         if (path.startsWith('/health')) return 'Health';
         if (path === '/metrics') return 'Monitoring';
         return 'Application';

@@ -56,7 +56,10 @@ export function createThemeTokens() {
     return Object.freeze({
         base: Object.freeze({
             backgroundColor: 'transparent',
-            textStyle: { color: text, fontFamily: 'system-ui, sans-serif' },
+            textStyle: {
+                color: text,
+                fontFamily: 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+            },
             tooltip: {
                 backgroundColor: raised,
                 borderColor: tooltipBorder,

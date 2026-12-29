@@ -1,6 +1,9 @@
-const { defineConfig, devices } = require("@playwright/test");
-const os = require("os");
-const path = require("path");
+import { defineConfig, devices } from "@playwright/test";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const databasePath = path.join(
   os.tmpdir(),
@@ -23,9 +26,9 @@ const serverEnvironment = {
   STATS_SUPPORTER_SHOW_HEADER: "",
 };
 
-module.exports = defineConfig({
+export default defineConfig({
   testDir: "./tests/e2e",
-  globalTeardown: require.resolve("./tests/e2e/global-teardown.js"),
+  globalTeardown: path.join(__dirname, "tests/e2e/global-teardown.js"),
   metadata: { e2eDatabasePaths: [databasePath, realDatabasePath] },
   timeout: 30_000,
   fullyParallel: false,

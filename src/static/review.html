@@ -5,8 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Listening Review · Navidrome Stat</title>
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-    <script src="/static/vendor/echarts.min.js"></script>
-    <script type="module" src="/static/localization.js"></script>
+    <script src="/static/vendor/echarts.min.js" defer></script>
     <script type="module" src="/static/theme-bootstrap.js"></script>
     <link rel="stylesheet" href="/static/vendor/tailwind.css">
     <link rel="stylesheet" href="/static/dashboard.css">
@@ -95,12 +94,12 @@
                 </div>
 
                 <div class="review-metric-row">
-                    <div role="group" aria-label="图表指标" data-i18n-attr="aria-label:review.metricToggle" id="reviewMetricControl"
-                        class="inline-flex rounded-lg bg-ink-800 border border-white/5 p-0.5 text-xs">
+                    <div role="group" aria-label="Chart metric" data-i18n-attr="aria-label:review.metricToggle" id="reviewMetricControl"
+                        class="inline-flex rounded-lg bg-field border border-line-soft p-0.5 text-xs">
                         <button type="button" data-review-metric="plays"
-                            data-i18n="metric.plays" class="ranking-metric-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-slate-200 transition-colors focus:outline-none focus:ring-2 focus:ring-accent/50">播放次数</button>
+                            data-i18n="metric.plays" class="ranking-metric-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">Plays</button>
                         <button type="button" data-review-metric="listen_time"
-                            data-i18n="metric.listenTime" class="ranking-metric-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-slate-200 transition-colors focus:outline-none focus:ring-2 focus:ring-accent/50">收听时长</button>
+                            data-i18n="metric.listenTime" class="ranking-metric-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">Listening time</button>
                     </div>
                 </div>
 
@@ -139,8 +138,8 @@
                 </div>
                 <div class="review-tops-row">
                     <section class="review-top-card" aria-labelledby="reviewNewTracksHeading">
-                        <h2 id="reviewNewTracksHeading" class="review-chart-title" data-i18n="review.newTracks">First recorded this period</h2>
-                        <p class="review-highlight-help" data-i18n="review.newTracksHelp">First appearance in saved history, ranked by plays this period.</p>
+                        <h2 id="reviewNewTracksHeading" class="review-chart-title" data-i18n="review.newTracks">New discoveries</h2>
+                        <p class="review-highlight-help" data-i18n="review.newTracksHelp">Tracks first heard in this period, ranked by plays.</p>
                         <ol id="reviewNewTracks" class="review-top-list"></ol>
                         <p id="reviewNewTracksEmpty" class="review-highlight-help" data-i18n="review.highlightEmpty" hidden>No matching records this period.</p>
                     </section>
@@ -151,10 +150,10 @@
                         <p id="reviewReturningAlbumsEmpty" class="review-highlight-help" data-i18n="review.highlightEmpty" hidden>No matching records this period.</p>
                     </section>
                     <section class="review-top-card" aria-labelledby="reviewRisingArtistHeading">
-                        <h2 id="reviewRisingArtistHeading" class="review-chart-title" data-i18n="review.risingArtist">Biggest increase among the top 10 artists</h2>
+                        <h2 id="reviewRisingArtistHeading" class="review-chart-title" data-i18n="review.risingArtist">Fastest-rising artist</h2>
                         <p class="review-highlight-help" data-i18n="review.risingArtistHelp">Largest increase in plays over the previous period.</p>
                         <ol id="reviewRisingArtist" class="review-top-list"></ol>
-                        <p id="reviewRisingArtistEmpty" class="review-highlight-help" data-i18n="review.risingNone" hidden>No positive increase or no previous-period records.</p>
+                        <p id="reviewRisingArtistEmpty" class="review-highlight-help" data-i18n="review.risingNone" hidden>Not enough prior-period activity to compare yet.</p>
                     </section>
                 </div>
             </section>
@@ -167,7 +166,7 @@
             <footer id="reviewSupporterSeal" class="review-supporter-seal" hidden>
                 <span class="review-supporter-seal-badge">
                     <svg class="vinyl-glyph" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.75" fill="#111620" stroke="currentColor" stroke-opacity="0.56" stroke-width="1"/><circle cx="8" cy="8" r="5.05" stroke="#ffffff" stroke-opacity="0.16" stroke-width="0.65"/><path d="M 4.15 5.05 A 4.85 4.85 0 0 1 10.95 4.15" stroke="#ffffff" stroke-opacity="0.36" stroke-width="0.9" stroke-linecap="round"/><path d="M 11.85 10.95 A 4.85 4.85 0 0 1 5.05 11.85" stroke="#ffffff" stroke-opacity="0.28" stroke-width="0.85" stroke-linecap="round"/><circle cx="8" cy="8" r="2.85" fill="currentColor"/><circle cx="8" cy="8" r="0.82" fill="#111620"/></svg>
-                    <span data-i18n="review.supporter.eyebrow">GOLD VINYL · ED25519</span>
+                    <span data-i18n="review.supporter.eyebrow">GOLD VINYL · SUPPORTER</span>
                 </span>
                 <div class="review-supporter-seal-meta">
                     <span id="reviewSupporterSealTier" class="review-supporter-seal-tier"></span>
@@ -176,19 +175,19 @@
             </footer>
         </main>
     </div>
-    <div id="loginOverlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-ink-950/90 backdrop-blur-sm px-4" role="dialog" aria-modal="true" aria-labelledby="reviewLoginTitle">
-        <form id="loginForm" class="w-full max-w-sm rounded-2xl bg-ink-900 border border-white/10 shadow-card p-6 space-y-4">
+    <div id="loginOverlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-sm px-4" role="dialog" aria-modal="true" aria-labelledby="reviewLoginTitle">
+        <form id="loginForm" class="w-full max-w-sm rounded-2xl bg-surface border border-line shadow-panel p-6 space-y-4">
             <div>
-                <h2 id="reviewLoginTitle" class="text-lg font-semibold text-white" data-i18n="auth.title">需要访问令牌</h2>
-                <p class="text-sm text-slate-400 mt-1" data-i18n="auth.description">输入管理员配置的访问令牌以查看统计数据。</p>
+                <h2 id="reviewLoginTitle" class="text-lg font-semibold text-fg" data-i18n="auth.title">Access token required</h2>
+                <p class="text-sm text-fg-muted mt-1" data-i18n="auth.description">Enter the access token configured for this Navidrome Stat instance.</p>
             </div>
             <label class="block">
-                <span class="text-xs text-slate-500 uppercase tracking-wider" data-i18n="auth.token">访问令牌</span>
+                <span class="text-xs text-fg-dim uppercase tracking-wider" data-i18n="auth.token">Access token</span>
                 <input id="loginToken" type="password" autocomplete="current-password" required
-                    class="mt-2 w-full rounded-lg bg-ink-800 border border-white/10 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-accent/50" />
+                    class="mt-2 w-full rounded-lg bg-field border border-line px-3 py-2 text-sm text-fg focus:outline-none focus:ring-2 focus:ring-[var(--focus)]" />
             </label>
-            <p id="loginError" class="hidden text-sm text-red-400" role="alert"></p>
-            <button type="submit" class="w-full rounded-lg bg-accent hover:bg-accent-dim text-white text-sm font-medium py-2.5 transition-colors" data-i18n="auth.login">登录</button>
+            <p id="loginError" class="hidden text-sm text-err" role="alert"></p>
+            <button type="submit" class="w-full rounded-lg bg-brand hover:bg-brand-strong text-on-brand text-sm font-medium py-2.5 transition-colors" data-i18n="auth.login">Log in</button>
         </form>
     </div>
     <script type="module" src="/static/js/review.js"></script>

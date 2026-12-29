@@ -1,30 +1,8 @@
         body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
             background-color: var(--app-bg);
             color: var(--app-text);
         }
-        [data-theme] .bg-ink-950 { background-color: var(--app-bg) !important; }
-        [data-theme] .bg-ink-950\/90 { background-color: var(--overlay) !important; }
-        [data-theme] .bg-ink-900, [data-theme] .bg-ink-900\/80 { background-color: var(--app-panel) !important; }
-        [data-theme] .bg-ink-800, [data-theme] .bg-ink-800\/40, [data-theme] .bg-ink-800\/50 { background-color: var(--app-field) !important; }
-        [data-theme] .text-white, [data-theme] .text-slate-100, [data-theme] .text-slate-200 { color: var(--app-text) !important; }
-        [data-theme] .bg-accent.text-white { color: var(--app-on-accent) !important; }
-        [data-theme] .text-slate-300, [data-theme] .text-slate-400 { color: var(--app-muted) !important; }
-        [data-theme] .text-slate-500, [data-theme] .text-slate-600, [data-theme] .text-slate-700 { color: var(--app-dim) !important; }
-        [data-theme] .border-white\/5 { border-color: var(--app-border-soft) !important; }
-        [data-theme] .border-white\/10 { border-color: var(--app-border) !important; }
-        [data-theme] .shadow-card { box-shadow: var(--shadow) !important; }
-        [data-theme] .text-accent, [data-theme] .text-accent-glow { color: var(--app-accent) !important; }
-        [data-theme] .bg-accent { background-color: var(--app-accent) !important; }
-        [data-theme] .text-mint { color: var(--app-success) !important; }
-        [data-theme] .bg-mint { background-color: var(--app-success) !important; }
-        [data-theme] .text-red-300, [data-theme] .text-red-400 { color: var(--app-error) !important; }
-        [data-theme] .bg-red-400 { background-color: var(--app-error) !important; }
-        [data-theme] .bg-red-950\/50 { background-color: color-mix(in srgb, var(--app-error) 10%, transparent) !important; }
-        [data-theme] .border-red-500\/20 { border-color: color-mix(in srgb, var(--app-error) 45%, transparent) !important; }
-        [data-theme] .bg-slate-600 { background-color: var(--app-dim) !important; }
-        [data-theme] .hover\:bg-accent-dim:hover { background-color: var(--accent-strong) !important; }
-        [data-theme] .focus\:ring-accent\/50:focus { --tw-ring-color: var(--focus) !important; }
         select { color: var(--app-text); background: var(--app-field); border-color: var(--app-border); }
         .mesh-bg {
             background-image:
@@ -218,29 +196,32 @@
             table-layout: fixed;
         }
         .player-legend-table th, .player-legend-table td {
-            padding: 0.375rem 0.5rem;
+            padding: 0.375rem 0.375rem;
             text-align: right;
             font-variant-numeric: tabular-nums;
         }
+        .player-legend-table th:first-child,
+        .player-legend-table td:first-child { padding-left: 0; }
+        .player-legend-table th:last-child,
+        .player-legend-table td:last-child { padding-right: 0; }
         .player-legend-table th {
             color: var(--app-dim);
             font-weight: 500;
             font-size: 0.6875rem;
             line-height: 1.25;
             text-transform: uppercase;
-            letter-spacing: 0.05em;
+            letter-spacing: 0.03em;
             border-bottom: 1px solid var(--app-border-soft);
-            overflow-wrap: anywhere;
-            hyphens: auto;
+            overflow-wrap: break-word;
             white-space: normal;
             vertical-align: bottom;
         }
         .player-legend-table td { overflow: hidden; white-space: nowrap; }
-        .player-legend-table th:nth-child(1) { width: 25%; }
-        .player-legend-table th:nth-child(2) { width: 12%; }
+        .player-legend-table th:nth-child(1) { width: 22%; }
+        .player-legend-table th:nth-child(2) { width: 16%; }
         .player-legend-table th:nth-child(3) { width: 19%; }
-        .player-legend-table th:nth-child(4) { width: 25%; }
-        .player-legend-table th:nth-child(5) { width: 19%; }
+        .player-legend-table th:nth-child(4) { width: 20%; }
+        .player-legend-table th:nth-child(5) { width: 23%; }
         .player-legend-table td.client-cell {
             text-align: left;
             overflow: hidden;
@@ -298,11 +279,15 @@
         .player-legend-table tr + tr td { border-top: 1px solid var(--app-border-soft); }
         @media (max-width: 520px) {
             .player-legend-table th.hide-mobile, .player-legend-table td.hide-mobile { display: none; }
-            .player-legend-table th:nth-child(1) { width: 46%; }
-            .player-legend-table th:nth-child(2) { width: 20%; }
+            .player-legend-table th:nth-child(1) { width: 38%; }
+            .player-legend-table th:nth-child(2) { width: 28%; }
             .player-legend-table th:nth-child(3) { width: 34%; }
             .player-legend-table th,
-            .player-legend-table td { padding-inline: 0.3rem; }
+            .player-legend-table td { padding-inline: 0.25rem; }
+            .player-legend-table th:first-child,
+            .player-legend-table td:first-child { padding-left: 0; }
+            .player-legend-table th:last-child,
+            .player-legend-table td:last-child { padding-right: 0; }
         }
 
         body.entity-detail-open { overflow: hidden; }
