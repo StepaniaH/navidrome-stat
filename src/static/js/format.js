@@ -80,9 +80,9 @@ export function albumCoverUrl({ sourceId, album, artist = '', size = 300 }) {
     return `/api/stats/album-cover?${params}`;
 }
 
-/** Open an artist or source-qualified album within the selected statistics scope. */
+/** Open an artist, source-qualified album, or track within the selected statistics scope. */
 export function entityDetailUrl({ type, name, id = '', sourceId = '', artist = '' }, scope) {
-    if (!['artist', 'album'].includes(type) || !name || name.length > 512
+    if (!['artist', 'album', 'track'].includes(type) || !name || name.length > 512
         || (type === 'album' && !sourceId) || sourceId.length > 128
         || id.length > 128 || artist.length > 512) return null;
     const params = new URLSearchParams(buildStatsScopeQuery(scope));

@@ -126,6 +126,39 @@ export function createConnectionSettings({
         }
     }
 
+    async function runArtistBackfill(server, button, target) {
+        button.disabled = true;
+        target.hidden = false;
+        target.dataset.kind = 'info';
+        target.textContent = t('source.artistBackfillRunning');
+        try {
+            const response = await apiFetch(
+                `/api/servers/${encodeURIComponent(server.id)}/artist-backfill`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ apply: true, limit: 200 }),
+                },
+            );
+            if (!responseOk(response)) throw new Error('artist backfill failed');
+            const result = await response.json();
+            const resolved = Number(result.tracks_resolved) || 0;
+            const rows = Number(result.updated?.history_rows ?? result.history_rows) || 0;
+            target.dataset.kind = 'success';
+            target.textContent = resolved > 0
+                ? t('source.artistBackfillDone', { tracks: resolved, rows })
+                : t('source.artistBackfillNone');
+        } catch (error) {
+            if (error.message === 'unauthorized') target.hidden = true;
+            else {
+                target.dataset.kind = 'error';
+                target.textContent = t('source.artistBackfillFailed');
+            }
+        } finally {
+            button.disabled = false;
+        }
+    }
+
     function editServer(server) {
         document.getElementById('sourceName').value = server.display_name;
         document.getElementById('sourceUrl').value = server.url;
@@ -201,6 +234,14 @@ export function createConnectionSettings({
             testButton.className = 'text-button';
             testButton.textContent = t('common.test');
             testButton.addEventListener('click', () => testSavedServer(server, testButton, testStatus));
+            const backfillButton = document.createElement('button');
+            backfillButton.type = 'button';
+            backfillButton.className = 'text-button';
+            backfillButton.dataset.serverAction = 'artist-backfill';
+            backfillButton.textContent = t('source.artistBackfill');
+            backfillButton.addEventListener('click', () => (
+                runArtistBackfill(server, backfillButton, testStatus)
+            ));
             const editButton = document.createElement('button');
             editButton.type = 'button';
             editButton.className = 'text-button';
@@ -212,7 +253,7 @@ export function createConnectionSettings({
             deleteButton.className = 'text-button danger';
             deleteButton.textContent = t('common.delete');
             deleteButton.addEventListener('click', () => deleteServer(server));
-            actions.append(testButton, editButton, deleteButton);
+            actions.append(testButton, backfillButton, editButton, deleteButton);
             row.append(identity, actions);
             list.appendChild(row);
         }

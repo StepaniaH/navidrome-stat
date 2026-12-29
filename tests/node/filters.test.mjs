@@ -95,6 +95,36 @@ test("album detail URLs require a stable source identity", () => {
   assert.equal(next.entityName, "");
 });
 
+test("track detail identity is accepted with or without a source id", () => {
+  const scoped = pushFilters({
+    entityType: "track",
+    entityName: "Vltava",
+    entityId: "tr-vltava",
+    entitySourceId: "srv-prague",
+    entityArtist: "Bedrich Smetana",
+  });
+  assert.equal(scoped.entityType, "track");
+  assert.equal(scoped.entityName, "Vltava");
+  assert.equal(scoped.entityId, "tr-vltava");
+  assert.equal(scoped.entitySourceId, "srv-prague");
+  assert.equal(scoped.entityArtist, "Bedrich Smetana");
+  const url = new URL(globalThis.__pushedUrl, "https://example.test");
+  assert.equal(url.searchParams.get("entity_type"), "track");
+  assert.equal(url.searchParams.get("entity_name"), "Vltava");
+  assert.equal(url.searchParams.get("entity_id"), "tr-vltava");
+
+  const unscoped = setFilters({
+    entityType: "track",
+    entityName: "Humoresque",
+    entityId: "",
+    entitySourceId: "",
+    entityArtist: "Antonin Dvorak",
+  });
+  assert.equal(unscoped.entityType, "track");
+  assert.equal(unscoped.entityName, "Humoresque");
+  assert.equal(unscoped.entitySourceId, "");
+});
+
 test("client detail identity is excluded from shareable URL state", () => {
   const next = setFilters({
     entityType: "client",

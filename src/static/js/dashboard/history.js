@@ -18,6 +18,8 @@ export function createHistory({
     formatNumber,
     getLocale,
     isFiltered,
+    getFallbackSourceId,
+    onEntitySelect,
     beginArrayPanel,
     setPanelSummary,
 }) {
@@ -182,21 +184,70 @@ export function createHistory({
             titleWrap.className = 'history-title-wrap';
             const cover = createTrackCover(item);
             if (cover) titleWrap.appendChild(cover);
-            const title = document.createElement('div');
-            title.className = 'history-primary';
-            title.textContent = item.title || '-';
-            title.title = item.title || '';
-            titleWrap.appendChild(title);
+            if (onEntitySelect && item.title) {
+                const titleBtn = document.createElement('button');
+                titleBtn.type = 'button';
+                titleBtn.className = 'history-primary history-entity-btn';
+                titleBtn.textContent = item.title;
+                titleBtn.title = item.title;
+                titleBtn.addEventListener('click', () => onEntitySelect({
+                    type: 'track',
+                    name: item.title,
+                    id: item.track_id || '',
+                    sourceId: item.source_id || getFallbackSourceId?.() || '',
+                    artist: item.artist || '',
+                }, titleBtn));
+                titleWrap.appendChild(titleBtn);
+            } else {
+                const title = document.createElement('div');
+                title.className = 'history-primary';
+                title.textContent = item.title || '-';
+                title.title = item.title || '';
+                titleWrap.appendChild(title);
+            }
             titleCell.appendChild(titleWrap);
 
             const artistCell = document.createElement('td');
             artistCell.className = 'history-cell history-cell-artist';
-            artistCell.textContent = item.artist || '-';
             artistCell.title = item.artist || '';
+            if (onEntitySelect && item.artist) {
+                const artistBtn = document.createElement('button');
+                artistBtn.type = 'button';
+                artistBtn.className = 'history-entity-btn';
+                artistBtn.textContent = item.artist;
+                artistBtn.title = item.artist;
+                artistBtn.addEventListener('click', () => onEntitySelect({
+                    type: 'artist',
+                    name: item.artist,
+                    id: '',
+                    sourceId: '',
+                    artist: '',
+                }, artistBtn));
+                artistCell.appendChild(artistBtn);
+            } else {
+                artistCell.textContent = item.artist || '-';
+            }
             const albumCell = document.createElement('td');
             albumCell.className = 'history-cell history-cell-album';
-            albumCell.textContent = item.album || '-';
             albumCell.title = item.album || '';
+            const albumSourceId = item.source_id || getFallbackSourceId?.() || '';
+            if (onEntitySelect && item.album && albumSourceId) {
+                const albumBtn = document.createElement('button');
+                albumBtn.type = 'button';
+                albumBtn.className = 'history-entity-btn';
+                albumBtn.textContent = item.album;
+                albumBtn.title = item.album;
+                albumBtn.addEventListener('click', () => onEntitySelect({
+                    type: 'album',
+                    name: item.album,
+                    id: item.album_id || '',
+                    sourceId: albumSourceId,
+                    artist: item.artist || '',
+                }, albumBtn));
+                albumCell.appendChild(albumBtn);
+            } else {
+                albumCell.textContent = item.album || '-';
+            }
             const playedCell = document.createElement('td');
             playedCell.className = 'history-cell history-cell-played';
             playedCell.textContent = formatPlayedAt(item.last_played_at);

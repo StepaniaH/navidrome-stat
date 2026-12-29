@@ -21,9 +21,12 @@ export function createPrivacySettings({
         storageSnapshot: null,
         users: [],
         usersStatus: 'loading',
+        viewerTokens: [],
+        lastCreatedToken: '',
     };
     let userSelect = null;
     let previewTimer = null;
+    let copyResetTimer = null;
     let retentionPreviewController = null;
     let userPreviewController = null;
 
@@ -143,6 +146,13 @@ export function createPrivacySettings({
         });
     }
 
+    function syncRetentionPresetButtons() {
+        const current = String(document.getElementById('retentionSlider')?.value || '');
+        document.querySelectorAll('[data-retention-preset]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', btn.dataset.retentionPreset === current ? 'true' : 'false');
+        });
+    }
+
     function applyRetentionUi(permanent, days) {
         document.getElementById('modePermanent').checked = Boolean(permanent);
         document.getElementById('modeFinite').checked = !permanent;
@@ -150,6 +160,7 @@ export function createPrivacySettings({
         document.getElementById('retentionSlider').value = String(effectiveDays);
         document.getElementById('retentionValue').textContent = t('common.days', { count: effectiveDays });
         document.getElementById('retentionSliderWrap').hidden = Boolean(permanent);
+        syncRetentionPresetButtons();
         updateRetentionModeVisuals();
         renderPolicySummary();
         renderRetentionActions();
@@ -287,9 +298,28 @@ export function createPrivacySettings({
             document.getElementById('retentionValue').textContent = t('common.days', {
                 count: event.target.value,
             });
+            syncRetentionPresetButtons();
             renderPolicySummary();
             renderRetentionActions();
             scheduleRetentionPreview();
+        });
+        document.querySelectorAll('[data-retention-preset]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const days = Number(btn.dataset.retentionPreset);
+                if (!Number.isFinite(days)) return;
+                document.getElementById('modeFinite').checked = true;
+                document.getElementById('modePermanent').checked = false;
+                document.getElementById('retentionSliderWrap').hidden = false;
+                document.getElementById('retentionSlider').value = String(days);
+                document.getElementById('retentionValue').textContent = t('common.days', { count: days });
+                syncRetentionPresetButtons();
+                updateRetentionModeVisuals();
+                renderPolicySummary();
+                renderRetentionActions();
+                refreshRetentionPreview(days).catch((error) => {
+                    if (!isAbortError(error)) showBanner('error', t('error.generic'));
+                });
+            });
         });
         document.getElementById('saveRetentionBtn').addEventListener('click', async () => {
             const button = document.getElementById('saveRetentionBtn');
@@ -466,6 +496,212 @@ export function createPrivacySettings({
         });
     }
 
+    function parseBackupFilename(response) {
+        const disposition = response.headers.get('content-disposition') || '';
+        const match = disposition.match(/filename="([^"]+)"/i);
+        return match ? match[1] : 'navidrome-stat-backup.tar.gz';
+    }
+
+    function renderViewerTokens() {
+        const list = document.getElementById('viewerTokensList');
+        const empty = document.getElementById('viewerTokensEmpty');
+        if (!list || !empty) return;
+        list.replaceChildren();
+        empty.hidden = state.viewerTokens.length > 0;
+        for (const token of state.viewerTokens) {
+            const row = document.createElement('div');
+            row.className = 'viewer-token-row';
+
+            const info = document.createElement('div');
+            info.className = 'viewer-token-info';
+            const name = document.createElement('strong');
+            name.textContent = token.name || token.id;
+
+            const meta = document.createElement('div');
+            meta.className = 'viewer-token-meta';
+            const preview = document.createElement('span');
+            preview.className = 'viewer-token-preview';
+            preview.textContent = token.token_preview || '';
+            meta.appendChild(preview);
+
+            if (!token.username && !token.source_id) {
+                const pill = document.createElement('span');
+                pill.className = 'viewer-token-scope-pill';
+                pill.textContent = t('privacy.viewerTokenScopeAll');
+                meta.appendChild(pill);
+            } else {
+                if (token.username) {
+                    const userPill = document.createElement('span');
+                    userPill.className = 'viewer-token-scope-pill';
+                    userPill.textContent = t('privacy.viewerTokenScopeUser', {
+                        username: token.username,
+                    });
+                    meta.appendChild(userPill);
+                }
+                if (token.source_id) {
+                    const sourcePill = document.createElement('span');
+                    sourcePill.className = 'viewer-token-scope-pill';
+                    sourcePill.textContent = t('privacy.viewerTokenScopeSource', {
+                        source: token.source_id,
+                    });
+                    meta.appendChild(sourcePill);
+                }
+            }
+            if (token.created_at) {
+                const created = document.createElement('span');
+                created.textContent = String(token.created_at).slice(0, 10);
+                meta.appendChild(created);
+            }
+            info.append(name, meta);
+
+            const revokeBtn = document.createElement('button');
+            revokeBtn.type = 'button';
+            revokeBtn.className = 'text-button danger';
+            revokeBtn.textContent = t('privacy.revokeToken');
+            revokeBtn.addEventListener('click', () => revokeViewerToken(token, revokeBtn));
+
+            row.append(info, revokeBtn);
+            list.appendChild(row);
+        }
+    }
+
+    async function loadViewerTokens() {
+        try {
+            const response = await apiFetch('/api/auth/viewer-tokens');
+            if (!response.ok) {
+                state.viewerTokens = [];
+                renderViewerTokens();
+                return;
+            }
+            const data = await response.json();
+            state.viewerTokens = Array.isArray(data) ? data : [];
+            renderViewerTokens();
+        } catch (error) {
+            if (error.message === 'unauthorized') throw error;
+            state.viewerTokens = [];
+            renderViewerTokens();
+        }
+    }
+
+    async function revokeViewerToken(token, button) {
+        if (!confirmAction(t('privacy.revokeTokenConfirm', { name: token.name || token.id }))) return;
+        button.disabled = true;
+        try {
+            const response = await apiFetch(
+                `/api/auth/viewer-tokens/${encodeURIComponent(token.id)}`,
+                { method: 'DELETE' },
+            );
+            if (!response.ok) throw new Error('revoke failed');
+            showBanner('success', t('privacy.viewerTokenRevoked'));
+            await loadViewerTokens();
+        } catch (error) {
+            if (error.message !== 'unauthorized') showBanner('error', t('privacy.viewerTokenFailed'));
+        } finally {
+            button.disabled = false;
+        }
+    }
+
+    function bindBackupAndViewerTokenControls() {
+        const downloadBtn = document.getElementById('downloadBackupBtn');
+        downloadBtn?.addEventListener('click', async () => {
+            const includeKey = Boolean(document.getElementById('backupIncludeKey')?.checked);
+            const url = includeKey
+                ? '/api/privacy/backup?include_secret_key=true'
+                : '/api/privacy/backup';
+            downloadBtn.disabled = true;
+            try {
+                const response = await apiFetch(url);
+                if (!response.ok) throw new Error('backup failed');
+                const blob = await response.blob();
+                const objectUrl = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = objectUrl;
+                link.download = parseBackupFilename(response);
+                link.click();
+                window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+                showBanner('success', t('privacy.backupSuccess'));
+            } catch (error) {
+                if (error.message !== 'unauthorized') showBanner('error', t('privacy.backupFailed'));
+            } finally {
+                downloadBtn.disabled = false;
+            }
+        });
+
+        const tokenForm = document.getElementById('viewerTokenForm');
+        tokenForm?.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const nameInput = document.getElementById('viewerTokenName');
+            const userInput = document.getElementById('viewerTokenUsername');
+            const sourceInput = document.getElementById('viewerTokenSource');
+            const submitBtn = document.getElementById('createViewerTokenBtn');
+            const name = nameInput.value.trim();
+            if (!name) {
+                showBanner('error', t('privacy.viewerTokenNameRequired'));
+                nameInput.focus();
+                return;
+            }
+            const username = userInput.value.trim() || null;
+            const sourceId = sourceInput.value.trim() || null;
+            submitBtn.disabled = true;
+            try {
+                const response = await apiFetch('/api/auth/viewer-tokens', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name,
+                        username,
+                        source_id: sourceId,
+                    }),
+                });
+                if (response.status === 409) {
+                    showBanner('error', t('privacy.viewerTokenNeedAuth'));
+                    return;
+                }
+                if (!response.ok) throw new Error('create token failed');
+                const created = await response.json();
+                state.lastCreatedToken = created.token || '';
+                const box = document.getElementById('viewerTokenCreatedBox');
+                const secretEl = document.getElementById('viewerTokenCreatedValue');
+                if (secretEl) secretEl.textContent = state.lastCreatedToken;
+                if (box) box.hidden = !state.lastCreatedToken;
+                tokenForm.reset();
+                showBanner('success', t('privacy.viewerTokenCreated'));
+                await loadViewerTokens();
+            } catch (error) {
+                if (error.message !== 'unauthorized') showBanner('error', t('privacy.viewerTokenFailed'));
+            } finally {
+                submitBtn.disabled = false;
+            }
+        });
+
+        const copyBtn = document.getElementById('copyViewerTokenBtn');
+        copyBtn?.addEventListener('click', async () => {
+            if (!state.lastCreatedToken) return;
+            try {
+                if (navigator.clipboard?.writeText) {
+                    await navigator.clipboard.writeText(state.lastCreatedToken);
+                } else {
+                    const area = document.createElement('textarea');
+                    area.value = state.lastCreatedToken;
+                    area.style.position = 'fixed';
+                    area.style.opacity = '0';
+                    document.body.appendChild(area);
+                    area.select();
+                    document.execCommand('copy');
+                    area.remove();
+                }
+                copyBtn.textContent = t('privacy.tokenCopied');
+                if (copyResetTimer) window.clearTimeout(copyResetTimer);
+                copyResetTimer = window.setTimeout(() => {
+                    copyBtn.textContent = t('privacy.copyToken');
+                    copyResetTimer = null;
+                }, 1800);
+            } catch (_error) {
+                showBanner('error', t('error.generic'));
+            }
+        });
+    }
+
     function mount() {
         userSelect = registerListbox('userSelect', {
             placeholderKey: 'privacy.userLoading',
@@ -475,10 +711,11 @@ export function createPrivacySettings({
         });
         bindRetentionControls();
         bindUserDataControls();
+        bindBackupAndViewerTokenControls();
     }
 
     async function load() {
-        await Promise.all([loadPrivacySettings(), loadUsers()]);
+        await Promise.all([loadPrivacySettings(), loadUsers(), loadViewerTokens()]);
     }
 
     function localize() {
@@ -487,6 +724,7 @@ export function createPrivacySettings({
         updateStorageDisplay(state.storageSnapshot);
         updateRetentionPreviewText(state.storageSnapshot);
         renderUserOptions();
+        renderViewerTokens();
         refreshUserPreview().catch(() => {});
     }
 

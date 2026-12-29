@@ -14,6 +14,8 @@ export function createNowPlaying({
     t,
     formatNumber,
     getScope,
+    getFallbackSourceId,
+    onEntitySelect,
     setPanelState,
     setPanelSummary,
 }) {
@@ -115,15 +117,54 @@ export function createNowPlaying({
             meta.className = 'now-playing-meta';
             const titleRow = document.createElement('div');
             titleRow.className = 'now-playing-title-row';
-            const title = document.createElement('span');
-            title.className = 'now-playing-title';
-            title.textContent = item.title || '-';
-            title.title = item.title || '';
-            const artist = document.createElement('span');
-            artist.className = 'now-playing-artist';
-            artist.textContent = item.artist ? `· ${item.artist}` : '';
-            artist.title = item.artist || '';
-            titleRow.append(title, artist);
+            let title;
+            if (onEntitySelect && item.title) {
+                title = document.createElement('button');
+                title.type = 'button';
+                title.className = 'now-playing-title now-playing-entity-btn';
+                title.textContent = item.title;
+                title.title = item.title;
+                title.addEventListener('click', () => onEntitySelect({
+                    type: 'track',
+                    name: item.title,
+                    id: item.track_id || '',
+                    sourceId: item.source_id || getScope().sourceId || getFallbackSourceId?.() || '',
+                    artist: item.artist || '',
+                }, title));
+            } else {
+                title = document.createElement('span');
+                title.className = 'now-playing-title';
+                title.textContent = item.title || '-';
+                title.title = item.title || '';
+            }
+            titleRow.appendChild(title);
+            if (item.artist) {
+                if (onEntitySelect) {
+                    const sep = document.createElement('span');
+                    sep.className = 'now-playing-separator';
+                    sep.setAttribute('aria-hidden', 'true');
+                    sep.textContent = '·';
+                    const artist = document.createElement('button');
+                    artist.type = 'button';
+                    artist.className = 'now-playing-artist now-playing-entity-btn';
+                    artist.textContent = item.artist;
+                    artist.title = item.artist;
+                    artist.addEventListener('click', () => onEntitySelect({
+                        type: 'artist',
+                        name: item.artist,
+                        id: '',
+                        sourceId: '',
+                        artist: '',
+                    }, artist));
+                    titleRow.append(sep, artist);
+                } else {
+                    const artist = document.createElement('span');
+                    artist.className = 'now-playing-artist';
+                    artist.textContent = `· ${item.artist}`;
+                    artist.title = item.artist;
+                    titleRow.appendChild(artist);
+                }
+            }
             meta.appendChild(titleRow);
 
             const subRow = document.createElement('div');
@@ -134,10 +175,26 @@ export function createNowPlaying({
             clientGlyph.className = 'now-playing-client-glyph';
             clientGlyph.textContent = '▣';
             clientGlyph.setAttribute('aria-hidden', 'true');
-            const clientLabel = document.createElement('span');
-            clientLabel.className = 'now-playing-client-label';
-            clientLabel.textContent = item.client_name || '-';
-            clientLabel.title = item.client_name || '';
+            let clientLabel;
+            if (onEntitySelect && item.client_name) {
+                clientLabel = document.createElement('button');
+                clientLabel.type = 'button';
+                clientLabel.className = 'now-playing-client-label now-playing-entity-btn';
+                clientLabel.textContent = item.client_name;
+                clientLabel.title = item.client_name;
+                clientLabel.addEventListener('click', () => onEntitySelect({
+                    type: 'client',
+                    name: item.client_name,
+                    id: '',
+                    sourceId: '',
+                    artist: '',
+                }, clientLabel));
+            } else {
+                clientLabel = document.createElement('span');
+                clientLabel.className = 'now-playing-client-label';
+                clientLabel.textContent = item.client_name || '-';
+                clientLabel.title = item.client_name || '';
+            }
             client.append(clientGlyph, clientLabel);
             const separator = document.createElement('span');
             separator.className = 'now-playing-separator';

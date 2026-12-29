@@ -1158,7 +1158,9 @@ p {
 .row-actions {
     display: flex;
     flex: 0 0 auto;
-    gap: 2px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 2px 4px;
 }
 
 .empty-line {
@@ -1231,6 +1233,145 @@ p {
 .retention-slider {
     max-width: 390px;
     margin-top: 16px;
+}
+
+.retention-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.retention-preset-btn {
+    min-height: 28px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--field-bg);
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 11px;
+    font-weight: 600;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.retention-preset-btn:hover {
+    border-color: var(--accent);
+    color: var(--text);
+}
+
+.retention-preset-btn[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+}
+
+.backup-controls {
+    max-width: 560px;
+}
+
+.viewer-token-form {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px 14px;
+}
+
+.viewer-token-created {
+    margin-top: 16px;
+    padding: 13px 15px;
+    border: 1px solid color-mix(in srgb, var(--success) 45%, var(--border));
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--success) 8%, var(--surface-raised));
+}
+
+.viewer-token-created-copy strong {
+    display: block;
+    color: var(--text);
+    font-size: 13px;
+}
+
+.viewer-token-created-copy p {
+    margin-top: 2px;
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.viewer-token-secret-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.viewer-token-secret {
+    flex: 1 1 220px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--page-bg);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    word-break: break-all;
+}
+
+.viewer-tokens-list {
+    margin-top: 16px;
+    border-top: 1px solid var(--border-soft);
+}
+
+.viewer-tokens-list:empty {
+    margin-top: 8px;
+    border-top: 0;
+}
+
+.viewer-token-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border-soft);
+}
+
+.viewer-token-info {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.viewer-token-info strong {
+    color: var(--text);
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.viewer-token-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    color: var(--text-dim);
+    font-size: 11px;
+}
+
+.viewer-token-preview {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--text-muted);
+}
+
+.viewer-token-scope-pill {
+    padding: 1px 7px;
+    border: 1px solid var(--border-soft);
+    border-radius: 999px;
+    background: var(--field-bg);
+    color: var(--text-muted);
+    font-size: 10.5px;
 }
 
 .retention-slider-labels {
@@ -1934,6 +2075,28 @@ input[type="range"] {
     color: var(--accent-contrast);
 }
 
+.supporter-cta-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+}
+
+.supporter-kofi-link {
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 550;
+    text-decoration: underline;
+    text-decoration-color: var(--border);
+    text-underline-offset: 3px;
+    transition: color 140ms ease, text-decoration-color 140ms ease;
+}
+
+.supporter-kofi-link:hover {
+    color: var(--accent-strong);
+    text-decoration-color: var(--accent-strong);
+}
+
 .supporter-cta-note {
     font-size: 12px;
     color: var(--text-dim);
@@ -2442,5 +2605,15 @@ input[type="range"] {
     .about-row {
         grid-template-columns: 1fr;
         gap: 3px;
+    }
+
+    .viewer-token-form {
+        grid-template-columns: 1fr;
+    }
+
+    .viewer-token-row {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
     }
 }

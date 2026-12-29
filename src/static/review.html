@@ -13,7 +13,7 @@
 </head>
 <body>
     <div id="reviewApp" class="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-10">
-        <header class="dashboard-header">
+        <header class="dashboard-header review-header">
             <div class="dashboard-header-main">
                 <div class="dashboard-brand">
                     <a class="header-icon-button" href="/" data-i18n-attr="aria-label:review.back" aria-label="Back to statistics">
@@ -48,6 +48,28 @@
                             <svg class="filter-trigger-chevron" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </button>
                         <div id="reviewMonthMenu" class="filter-popover hidden" role="listbox" aria-label="Month" data-i18n-attr="aria-label:review.month"></div>
+                    </div>
+                    <div id="reviewSourceControl" class="filter-control source hidden">
+                        <button id="reviewSourceButton" type="button" class="filter-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="reviewSourceMenu">
+                            <svg class="filter-trigger-icon source" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M5 7h14M5 12h14M5 17h14M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1z"/></svg>
+                            <span class="filter-trigger-copy">
+                                <span class="visually-hidden" data-i18n="dashboard.serverFilter">Server</span>
+                                <span id="reviewSourceButtonLabel" class="filter-trigger-value" data-i18n="dashboard.allServers">All servers</span>
+                            </span>
+                            <svg class="filter-trigger-chevron" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </button>
+                        <div id="reviewSourceMenu" class="filter-popover hidden max-h-64 overflow-y-auto" role="listbox" aria-label="Server filter" data-i18n-attr="aria-label:aria.sourceListbox"></div>
+                    </div>
+                    <div id="reviewUserControl" class="filter-control user hidden">
+                        <button id="reviewUserButton" type="button" class="filter-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="reviewUserMenu">
+                            <svg class="filter-trigger-icon" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+                            <span class="filter-trigger-copy">
+                                <span class="visually-hidden" data-i18n="dashboard.userFilter">User filter</span>
+                                <span id="reviewUserButtonLabel" class="filter-trigger-value" data-i18n="user.all">All users</span>
+                            </span>
+                            <svg class="filter-trigger-chevron" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </button>
+                        <div id="reviewUserMenu" class="filter-popover hidden max-h-64 overflow-y-auto" role="listbox" aria-label="Filter by user" data-i18n-attr="aria-label:aria.userListbox"></div>
                     </div>
                 </div>
             </div>
@@ -101,6 +123,10 @@
                         <button type="button" data-review-metric="listen_time"
                             data-i18n="metric.listenTime" class="ranking-metric-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">Listening time</button>
                     </div>
+                    <button id="reviewShareButton" type="button" class="review-share-trigger">
+                        <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v11"/></svg>
+                        <span data-i18n="review.share.button">Share card</span>
+                    </button>
                 </div>
 
                 <div class="review-chart-card review-chart-wide">
@@ -174,6 +200,34 @@
                 </div>
             </footer>
         </main>
+    </div>
+    <div id="reviewShareDialog" class="review-share-dialog" role="dialog" aria-modal="true" aria-labelledby="reviewShareDialogTitle" hidden>
+        <div class="review-share-backdrop" data-share-close></div>
+        <div id="reviewShareModal" class="review-share-modal" tabindex="-1">
+            <header class="review-share-header">
+                <div>
+                    <h2 id="reviewShareDialogTitle" class="review-share-title" data-i18n="review.share.title">Share listening card</h2>
+                    <p class="review-share-subtitle" data-i18n="review.share.privacyHint">Personal details like username, server, and timezone are hidden by default.</p>
+                </div>
+                <button id="reviewShareClose" type="button" class="entity-detail-icon-action" aria-label="Close" title="Close" data-i18n-attr="aria-label:insight.close,title:insight.close">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+            </header>
+            <div class="review-share-preview">
+                <canvas id="reviewShareCanvas" width="1080" height="1350"></canvas>
+            </div>
+            <div class="review-share-footer">
+                <label class="review-share-toggle">
+                    <input id="reviewShareShowUser" type="checkbox">
+                    <span data-i18n="review.share.showUser">Include username on card</span>
+                </label>
+                <div class="review-share-actions">
+                    <button id="reviewShareCopy" type="button" class="review-share-btn secondary" data-i18n="review.share.copy">Copy image</button>
+                    <button id="reviewShareDownload" type="button" class="review-share-btn primary" data-i18n="review.share.download">Download PNG</button>
+                </div>
+            </div>
+            <p id="reviewShareStatus" class="review-share-status" role="status" aria-live="polite"></p>
+        </div>
     </div>
     <div id="loginOverlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-sm px-4" role="dialog" aria-modal="true" aria-labelledby="reviewLoginTitle">
         <form id="loginForm" class="w-full max-w-sm rounded-2xl bg-surface border border-line shadow-panel p-6 space-y-4">

@@ -346,7 +346,18 @@ export function createSupporterSettings({ t, apiFetch, getLocale }) {
             el(
                 'div',
                 { className: 'supporter-showcase-cta' },
-                ctaLink,
+                el(
+                    'div',
+                    { className: 'supporter-cta-group' },
+                    ctaLink,
+                    el('a', {
+                        className: 'supporter-kofi-link',
+                        href: 'https://ko-fi.com/stepaniah',
+                        target: '_blank',
+                        rel: 'noopener noreferrer',
+                        textContent: t('supporter.showcase.kofi'),
+                    }),
+                ),
                 el('span', {
                     className: 'supporter-cta-note',
                     textContent: t('supporter.showcase.tiersNote'),

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   buildStatsQuery,
   buildStatsScopeQuery,
+  entityDetailUrl,
   escapeHtml,
   formatChangeText,
   formatPreciseDuration,
@@ -110,4 +111,29 @@ test("validateCustomRange rejects missing, inverted and oversized ranges", () =>
     reason: "range.tooLong",
   });
   assert.equal(validateCustomRange("2026-01-01", "2026-12-31").ok, true);
+});
+
+test("entityDetailUrl builds artist, album, and track links while rejecting client or unscoped albums", () => {
+  const scope = { days: 30, timezone: "UTC", sourceId: "srv-1", username: "ondrej" };
+  const trackUrl = entityDetailUrl(
+    { type: "track", name: "Vltava", id: "tr-1", sourceId: "srv-1", artist: "Smetana" },
+    scope,
+  );
+  assert.ok(trackUrl);
+  const trackParams = new URL(trackUrl, "https://example.test").searchParams;
+  assert.equal(trackParams.get("entity_type"), "track");
+  assert.equal(trackParams.get("entity_name"), "Vltava");
+  assert.equal(trackParams.get("entity_id"), "tr-1");
+  assert.equal(trackParams.get("entity_source_id"), "srv-1");
+  assert.equal(trackParams.get("entity_artist"), "Smetana");
+
+  const unscopedTrack = entityDetailUrl({ type: "track", name: "Solo Song" }, scope);
+  assert.ok(unscopedTrack);
+  assert.equal(
+    new URL(unscopedTrack, "https://example.test").searchParams.get("entity_type"),
+    "track",
+  );
+
+  assert.equal(entityDetailUrl({ type: "album", name: "No Source" }, scope), null);
+  assert.equal(entityDetailUrl({ type: "client", name: "Feishin" }, scope), null);
 });

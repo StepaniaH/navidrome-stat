@@ -223,6 +223,12 @@
                                 <span>3,650</span>
                             </div>
                             <input id="retentionSlider" type="range" min="1" max="3650" value="90" aria-label="Retention days" data-i18n-attr="aria-label:privacy.finiteRetention">
+                            <div class="retention-presets" role="group" aria-label="Retention presets" data-i18n-attr="aria-label:privacy.retentionPresets">
+                                <button type="button" class="retention-preset-btn" data-retention-preset="90" data-i18n="privacy.preset.90">90 days</button>
+                                <button type="button" class="retention-preset-btn" data-retention-preset="365" data-i18n="privacy.preset.365">1 year</button>
+                                <button type="button" class="retention-preset-btn" data-retention-preset="730" data-i18n="privacy.preset.730">2 years</button>
+                                <button type="button" class="retention-preset-btn" data-retention-preset="1095" data-i18n="privacy.preset.1095">3 years</button>
+                            </div>
                         </div>
                         <p id="retentionPreview" class="retention-preview">Estimate appears after the policy loads</p>
                         <div class="inline-actions">
@@ -281,6 +287,65 @@
                                 </label>
                             </div>
                         </div>
+                    </section>
+
+                    <section id="onlineBackupSection" class="settings-section" aria-labelledby="onlineBackupTitle">
+                        <div class="section-heading">
+                            <div>
+                                <h3 id="onlineBackupTitle" data-i18n="privacy.backupTitle">Online backup</h3>
+                                <p data-i18n="privacy.backupDescription">Download a consistent SQLite snapshot archive (.tar.gz) without stopping the service.</p>
+                            </div>
+                        </div>
+                        <div class="backup-controls">
+                            <label class="source-enabled-control" for="backupIncludeKey">
+                                <input id="backupIncludeKey" type="checkbox">
+                                <span>
+                                    <strong data-i18n="privacy.backupIncludeKey">Include encryption key (secret.key)</strong>
+                                    <small data-i18n="privacy.backupIncludeKeyHelp">Only enable if you store the archive in a protected location. Required to decrypt saved server passwords on a new host.</small>
+                                </span>
+                            </label>
+                            <div class="inline-actions">
+                                <button id="downloadBackupBtn" class="secondary-button" type="button" data-i18n="privacy.downloadBackup">Download backup (.tar.gz)</button>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section id="viewerTokensSection" class="settings-section" aria-labelledby="viewerTokensTitle">
+                        <div class="section-heading">
+                            <div>
+                                <h3 id="viewerTokensTitle" data-i18n="privacy.viewerTokensTitle">Read-only viewer tokens</h3>
+                                <p data-i18n="privacy.viewerTokensDescription">Create scoped read-only tokens for family tablets or shared displays. Tokens cannot change settings or delete data.</p>
+                            </div>
+                        </div>
+                        <form id="viewerTokenForm" class="viewer-token-form" autocomplete="off">
+                            <div class="form-field">
+                                <label for="viewerTokenName" data-i18n="privacy.viewerTokenName">Token label</label>
+                                <input id="viewerTokenName" name="viewerTokenName" type="text" maxlength="128" required placeholder="e.g. Living Room Tablet" data-i18n-attr="placeholder:privacy.viewerTokenNamePlaceholder">
+                            </div>
+                            <div class="form-field">
+                                <label for="viewerTokenUsername" data-i18n="privacy.viewerTokenUsername">Restrict to user (optional)</label>
+                                <input id="viewerTokenUsername" name="viewerTokenUsername" type="text" maxlength="128" placeholder="All users" data-i18n-attr="placeholder:privacy.viewerTokenUsernamePlaceholder">
+                            </div>
+                            <div class="form-field">
+                                <label for="viewerTokenSource" data-i18n="privacy.viewerTokenSource">Restrict to server ID (optional)</label>
+                                <input id="viewerTokenSource" name="viewerTokenSource" type="text" maxlength="128" placeholder="All servers" data-i18n-attr="placeholder:privacy.viewerTokenSourcePlaceholder">
+                            </div>
+                            <div class="form-actions">
+                                <button id="createViewerTokenBtn" class="primary-button" type="submit" data-i18n="privacy.createViewerToken">Create viewer token</button>
+                            </div>
+                        </form>
+                        <div id="viewerTokenCreatedBox" class="viewer-token-created" role="status" aria-live="polite" hidden>
+                            <div class="viewer-token-created-copy">
+                                <strong data-i18n="privacy.viewerTokenCreatedTitle">Token created — copy it now</strong>
+                                <p data-i18n="privacy.viewerTokenCreatedHelp">For security, this full token is shown only once and cannot be retrieved again.</p>
+                            </div>
+                            <div class="viewer-token-secret-row">
+                                <code id="viewerTokenCreatedValue" class="viewer-token-secret"></code>
+                                <button id="copyViewerTokenBtn" class="secondary-button" type="button" data-i18n="privacy.copyToken">Copy token</button>
+                            </div>
+                        </div>
+                        <div id="viewerTokensList" class="viewer-tokens-list"></div>
+                        <p id="viewerTokensEmpty" class="empty-line" data-i18n="privacy.viewerTokensEmpty">No read-only viewer tokens have been created.</p>
                     </section>
 
                     <section class="settings-section">
@@ -438,8 +503,20 @@
                                 <dd data-i18n="about.runtimeValue">Self-hosted · local SQLite</dd>
                             </div>
                             <div class="about-row">
+                                <dt data-i18n="about.website">Website</dt>
+                                <dd><a href="https://navidrome-stat.stepaniah.me" target="_blank" rel="noopener noreferrer">navidrome-stat.stepaniah.me</a></dd>
+                            </div>
+                            <div class="about-row">
                                 <dt data-i18n="about.repository">Source</dt>
                                 <dd><a href="https://github.com/StepaniaH/navidrome-stat" target="_blank" rel="noopener noreferrer" data-i18n="about.repositoryValue">GitHub repository</a></dd>
+                            </div>
+                            <div class="about-row">
+                                <dt data-i18n="about.releases">Releases</dt>
+                                <dd><a href="https://github.com/StepaniaH/navidrome-stat/releases" target="_blank" rel="noopener noreferrer" data-i18n="about.releasesValue">Changelog &amp; releases</a></dd>
+                            </div>
+                            <div class="about-row">
+                                <dt data-i18n="about.support">Support</dt>
+                                <dd><a href="https://ko-fi.com/stepaniah" target="_blank" rel="noopener noreferrer" data-i18n="about.supportValue">Support on Ko-fi</a></dd>
                             </div>
                             <div class="about-row">
                                 <dt data-i18n="about.license">License</dt>

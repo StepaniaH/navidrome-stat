@@ -401,7 +401,7 @@ import {
     const STATS_PANEL_NAMES = [
         'summary', 'players', 'transcoding', 'hourly', 'daily',
         'heatmap', 'relationTrend', 'relationMatrix', 'relationComparison',
-        'artists', 'albums', 'sources', 'history',
+        'artists', 'albums', 'tracks', 'sources', 'history',
     ];
     const PANEL_CONFIG = {
         nowPlaying: {
@@ -497,6 +497,14 @@ import {
             empty: 'topAlbumsChartEmpty',
             error: 'topAlbumsChartError',
             summary: 'topAlbumsChartSummary',
+        },
+        tracks: {
+            wrap: 'topTracksChartWrap',
+            skeleton: 'topTracksChartSkeleton',
+            contents: [{ id: 'topTracksChart', hide: 'invisible' }],
+            empty: 'topTracksChartEmpty',
+            error: 'topTracksChartError',
+            summary: 'topTracksChartSummary',
         },
         sources: {
             wrap: 'serverSourcePanel',
@@ -604,6 +612,8 @@ import {
         t: dashboardMessage,
         formatNumber: dashboardNumber,
         getScope: () => ({ sourceId: selectedSourceId, username: selectedUsername }),
+        getFallbackSourceId: firstKnownSourceId,
+        onEntitySelect: (identity, trigger) => entityDetail?.open(identity, trigger),
         setPanelState,
         setPanelSummary,
     });
@@ -612,6 +622,8 @@ import {
         formatNumber: dashboardNumber,
         getLocale: () => dashboardI18n.getLocale(),
         isFiltered: currentEmptyStateIsFiltered,
+        getFallbackSourceId: firstKnownSourceId,
+        onEntitySelect: (identity, trigger) => entityDetail?.open(identity, trigger),
         beginArrayPanel,
         setPanelSummary,
     });
@@ -904,7 +916,7 @@ import {
             btn.classList.toggle('text-on-brand', active);
             btn.classList.toggle('text-fg-muted', !active);
         });
-        ['topArtistsSubtitle', 'topAlbumsSubtitle'].forEach((id) => {
+        ['topArtistsSubtitle', 'topAlbumsSubtitle', 'topTracksSubtitle'].forEach((id) => {
             const element = document.getElementById(id);
             if (element) element.textContent = label;
         });

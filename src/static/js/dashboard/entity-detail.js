@@ -142,18 +142,29 @@ export function createEntityDetail({
         return '';
     }
 
-    function renderCover(identity, entityId = identity.id) {
+    function renderCover(identity, payload = null) {
         const cover = document.getElementById('entityDetailCover');
         const fallback = document.createElement('span');
         fallback.id = 'entityDetailCoverFallback';
         fallback.textContent = identity.name.trim().charAt(0).toUpperCase() || '?';
         cover.replaceChildren(fallback);
-        const sourceId = identity.sourceId || getScope().sourceId || getFallbackSourceId();
-        if (!sourceId || (!entityId && identity.type !== 'album')) return;
+        const sourceId = payload?.entity_source_id
+            || identity.sourceId
+            || getScope().sourceId
+            || getFallbackSourceId();
+        const entityId = identity.type === 'track'
+            ? (payload?.cover_art_id || payload?.album_id || '')
+            : (payload?.cover_art_id || payload?.entity_id || identity.id);
+        const albumName = identity.type === 'album'
+            ? identity.name
+            : (identity.type === 'track' ? (payload?.album || '') : '');
+        const artistName = payload?.artist || identity.artist || '';
+        if (!sourceId || (!entityId && !albumName)) return;
         const image = document.createElement('img');
         image.alt = '';
-        image.src = entityId ? coverArtUrl({ sourceId, id: entityId, size: 300 })
-            : albumCoverUrl({ sourceId, album: identity.name, artist: identity.artist });
+        image.src = entityId
+            ? coverArtUrl({ sourceId, id: entityId, size: 300 })
+            : albumCoverUrl({ sourceId, album: albumName, artist: artistName });
         image.addEventListener('error', () => image.replaceWith(fallback));
         cover.replaceChildren(image);
     }
@@ -180,25 +191,44 @@ export function createEntityDetail({
     function renderIdentity(identity, payload = null) {
         const typeKey = identity.type === 'album'
             ? 'entity.album'
-            : identity.type === 'client'
-                ? 'entity.client'
-                : 'entity.artist';
+            : identity.type === 'track'
+                ? 'entity.track'
+                : identity.type === 'client'
+                    ? 'entity.client'
+                    : 'entity.artist';
         const type = t(typeKey);
         document.getElementById('entityDetailType').textContent = t('entity.detailType', { type });
         document.getElementById('entityDetailName').textContent = identity.name;
-        const artist = document.getElementById('entityDetailArtist');
-        const artistName = payload?.artist || identity.artist;
-        artist.textContent = artistName || '';
-        artist.classList.toggle('hidden', !artistName || identity.type !== 'album');
+        const sublinks = document.getElementById('entityDetailSublinks');
+        const artistBtn = document.getElementById('entityDetailArtist');
+        const albumBtn = document.getElementById('entityDetailAlbum');
+        const artistName = payload?.artist || identity.artist || '';
+        const showArtist = Boolean(artistName) && (identity.type === 'album' || identity.type === 'track');
+        artistBtn.textContent = showArtist ? artistName : '';
+        artistBtn.title = showArtist ? artistName : '';
+        artistBtn.classList.toggle('hidden', !showArtist);
+
+        const albumName = identity.type === 'track' ? (payload?.album || '') : '';
+        const albumSourceId = payload?.entity_source_id
+            || identity.sourceId
+            || getScope().sourceId
+            || getFallbackSourceId();
+        const showAlbum = Boolean(albumName && albumSourceId);
+        if (albumBtn) {
+            albumBtn.textContent = showAlbum ? albumName : '';
+            albumBtn.title = showAlbum ? albumName : '';
+            albumBtn.classList.toggle('hidden', !showAlbum);
+        }
+        if (sublinks) {
+            sublinks.classList.toggle('hidden', !showArtist && !showAlbum);
+        }
+
         document.getElementById('entityDetailCopy').classList.toggle(
             'hidden',
             identity.type === 'client',
         );
         renderScope();
-        renderCover(
-            identity,
-            payload?.cover_art_id || payload?.entity_id || identity.id,
-        );
+        renderCover(identity, payload);
     }
 
     function renderRank(payload) {
@@ -329,6 +359,29 @@ export function createEntityDetail({
         });
     }
 
+    function appendTrackTitle(copy, item) {
+        const text = item.title || t('entity.unknownTrack');
+        if (currentIdentity?.type !== 'track' && item.title) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'entity-list-title entity-list-title-btn';
+            button.textContent = text;
+            button.title = text;
+            button.addEventListener('click', () => open({
+                type: 'track',
+                name: item.title,
+                id: item.track_id || '',
+                sourceId: item.source_id || currentIdentity?.sourceId || '',
+                artist: item.artist || lastPayload?.artist || currentIdentity?.artist || '',
+            }, button));
+            copy.appendChild(button);
+            return button;
+        }
+        const title = appendText(copy, 'entity-list-title', text);
+        title.title = text;
+        return title;
+    }
+
     function renderTopTracks(payload) {
         const container = document.getElementById('entityTopTracks');
         const empty = document.getElementById('entityTopTracksEmpty');
@@ -341,12 +394,7 @@ export function createEntityDetail({
             appendText(row, 'entity-list-rank stat-value', String(index + 1));
             const copy = document.createElement('div');
             copy.className = 'entity-list-copy';
-            const title = appendText(
-                copy,
-                'entity-list-title',
-                item.title || t('entity.unknownTrack'),
-            );
-            title.title = title.textContent;
+            appendTrackTitle(copy, item);
             const context = detailContext(item);
             if (context) appendText(copy, 'entity-list-context', context);
             if (item.last_played_at) {
@@ -378,12 +426,7 @@ export function createEntityDetail({
             appendText(row, 'entity-list-rank stat-value', String(index + 1));
             const copy = document.createElement('div');
             copy.className = 'entity-list-copy';
-            const title = appendText(
-                copy,
-                'entity-list-title',
-                item.title || t('entity.unknownTrack'),
-            );
-            title.title = title.textContent;
+            appendTrackTitle(copy, item);
             const context = detailContext(item);
             if (context) appendText(copy, 'entity-list-context', context);
             const meta = [
@@ -609,6 +652,34 @@ export function createEntityDetail({
             if (currentIdentity) load(currentIdentity);
         });
         document.getElementById('entityDetailCopy').addEventListener('click', copyUrl);
+        const artistBtn = document.getElementById('entityDetailArtist');
+        artistBtn?.addEventListener('click', () => {
+            const artistName = lastPayload?.artist || currentIdentity?.artist || '';
+            if (!artistName) return;
+            open({
+                type: 'artist',
+                name: artistName,
+                id: '',
+                sourceId: currentIdentity?.sourceId || lastPayload?.entity_source_id || '',
+                artist: '',
+            }, artistBtn);
+        });
+        const albumBtn = document.getElementById('entityDetailAlbum');
+        albumBtn?.addEventListener('click', () => {
+            const albumName = lastPayload?.album || '';
+            const albumSourceId = lastPayload?.entity_source_id
+                || currentIdentity?.sourceId
+                || getScope().sourceId
+                || getFallbackSourceId();
+            if (!albumName || !albumSourceId) return;
+            open({
+                type: 'album',
+                name: albumName,
+                id: lastPayload?.album_id || '',
+                sourceId: albumSourceId,
+                artist: lastPayload?.artist || currentIdentity?.artist || '',
+            }, albumBtn);
+        });
         panel.addEventListener('keydown', trapFocus);
         window.addEventListener('resize', () => trendChart?.resize());
         unsubscribe = subscribe((filters) => sync(filters));

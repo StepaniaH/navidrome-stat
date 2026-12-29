@@ -62,7 +62,17 @@ function renderRecords() {
         copy.className = 'listening-record-copy';
         const title = document.createElement('div');
         title.className = 'listening-record-title';
-        title.textContent = item.title || t('entity.unknownTrack');
+        if (item.title) {
+            appendIdentity(title, item.title, {
+                type: 'track',
+                name: item.title,
+                id: item.track_id || '',
+                sourceId: item.source_id || '',
+                artist: item.artist || '',
+            });
+        } else {
+            title.textContent = t('entity.unknownTrack');
+        }
         const context = document.createElement('div');
         context.className = 'listening-record-context';
         if (item.artist) appendIdentity(context, item.artist, { type: 'artist', name: item.artist });

@@ -599,6 +599,11 @@ export function createHistoricalDashboard({
         container.replaceChildren();
         container.setAttribute('role', 'list');
         container.setAttribute('aria-label', ariaLabel);
+        const emptyKey = panel === 'artists'
+            ? 'empty.artists'
+            : panel === 'albums'
+                ? 'empty.albums'
+                : 'empty.tracks';
         const rows = beginArrayPanel(
             panel,
             data,
@@ -607,7 +612,7 @@ export function createHistoricalDashboard({
                 || Number(item.count) > 0
                 || Number(item.total_listen_sec) > 0
             )),
-            t(panel === 'artists' ? 'empty.artists' : 'empty.albums'),
+            t(emptyKey),
         );
         if (!rows) return;
         const maxValue = Math.max(1, ...rows.map((item) => Number(item.value) || 0));
@@ -617,6 +622,9 @@ export function createHistoricalDashboard({
             const totalListenSec = Number(item.total_listen_sec) || 0;
             const percentage = Math.max(0, Math.min(100, Math.round((value / maxValue) * 100)));
             const labelValue = item[labelKey] != null ? String(item[labelKey]) : '';
+            const secondaryArtist = (panel === 'albums' || panel === 'tracks') && item.artist
+                ? String(item.artist)
+                : '';
             const listItem = document.createElement('div');
             listItem.className = 'ranking-list-item';
             listItem.setAttribute('role', 'listitem');
@@ -629,14 +637,29 @@ export function createHistoricalDashboard({
             rank.textContent = String(index + 1);
             const label = document.createElement('div');
             label.className = 'ranking-label';
-            label.textContent = labelValue || '-';
-            label.title = labelValue;
+            label.title = secondaryArtist ? `${labelValue} — ${secondaryArtist}` : labelValue;
+            const primaryLabel = document.createElement('span');
+            primaryLabel.className = 'ranking-label-primary';
+            primaryLabel.textContent = labelValue || '-';
+            label.appendChild(primaryLabel);
+            if (secondaryArtist) {
+                const secondaryLabel = document.createElement('span');
+                secondaryLabel.className = 'ranking-label-secondary';
+                secondaryLabel.textContent = secondaryArtist;
+                label.appendChild(secondaryLabel);
+            }
             const cover = createCoverImage({
                 sourceId: item.source_id || sourceId,
                 id: panel === 'albums'
                     ? (item.cover_art_id || item.album_id)
-                    : item.artist_id,
-                album: panel === 'albums' ? item.album : '',
+                    : panel === 'tracks'
+                        ? (item.cover_art_id || item.album_id)
+                        : item.artist_id,
+                album: panel === 'albums'
+                    ? item.album
+                    : panel === 'tracks'
+                        ? (item.album || '')
+                        : '',
                 artist: item.artist,
                 className: 'ranking-cover',
                 onError: (image) => image.replaceWith(createRankingFallback(labelValue)),
@@ -672,13 +695,24 @@ export function createHistoricalDashboard({
                 name: labelValue || '-',
                 summary: ariaSummary,
             }));
-            row.addEventListener('click', () => onEntitySelect({
-                type: panel === 'artists' ? 'artist' : 'album',
-                name: labelValue,
-                id: panel === 'artists' ? item.artist_id : item.album_id,
-                sourceId: panel === 'albums' ? (item.source_id || sourceId) : '',
-                artist: panel === 'albums' ? (item.artist || '') : '',
-            }, row));
+            row.addEventListener('click', () => onEntitySelect(
+                panel === 'tracks'
+                    ? {
+                        type: 'track',
+                        name: labelValue,
+                        id: item.track_id || '',
+                        sourceId: item.source_id || sourceId || '',
+                        artist: item.artist || '',
+                    }
+                    : {
+                        type: panel === 'artists' ? 'artist' : 'album',
+                        name: labelValue,
+                        id: panel === 'artists' ? item.artist_id : item.album_id,
+                        sourceId: panel === 'albums' ? (item.source_id || sourceId) : '',
+                        artist: panel === 'albums' ? (item.artist || '') : '',
+                    },
+                row,
+            ));
             row.append(rank, cover || createRankingFallback(labelValue), label, barCell, countCell);
             listItem.appendChild(row);
             container.appendChild(listItem);
@@ -710,6 +744,19 @@ export function createHistoricalDashboard({
             labelKey: 'album',
             barClass: 'ranking-bar-albums',
             ariaLabel: t(metric === 'listen_time' ? 'aria.albumsByTime' : 'aria.albumsByPlays'),
+            metric,
+            sourceId: getSourceId() || getFirstSourceId(),
+        });
+    }
+
+    function renderTopTracksChart(data, metric) {
+        renderRankingList({
+            containerId: 'topTracksChart',
+            panel: 'tracks',
+            data: data === undefined ? [] : data,
+            labelKey: 'title',
+            barClass: 'ranking-bar-tracks',
+            ariaLabel: t(metric === 'listen_time' ? 'aria.tracksByTime' : 'aria.tracksByPlays'),
             metric,
             sourceId: getSourceId() || getFirstSourceId(),
         });
@@ -757,6 +804,7 @@ export function createHistoricalDashboard({
         renderSafely('heatmap', () => renderWeekdayHourChart(snapshot.heatmap));
         renderSafely('artists', () => renderTopArtistsChart(snapshot.top_artists, metric));
         renderSafely('albums', () => renderTopAlbumsChart(snapshot.top_albums, metric));
+        renderSafely('tracks', () => renderTopTracksChart(snapshot.top_tracks, metric));
         renderSafely('sources', () => renderServerSourceBreakdown(snapshot.servers));
     }
 

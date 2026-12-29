@@ -47,6 +47,8 @@ const DEFAULTS = Object.freeze({
     entityArtist: '',
 });
 
+const ENTITY_TYPES = Object.freeze(['artist', 'album', 'track']);
+
 const listeners = new Set();
 
 export const allowedTimezones = Object.freeze(['browser', 'UTC']);
@@ -93,10 +95,7 @@ function sanitize(candidate) {
         && candidate.entitySourceId.length <= 128
     );
     if (
-        (
-            candidate.entityType === 'artist'
-            || candidate.entityType === 'album'
-        )
+        ENTITY_TYPES.includes(candidate.entityType)
         && typeof candidate.entityName === 'string'
         && candidate.entityName.length > 0
         && candidate.entityName.length <= 512

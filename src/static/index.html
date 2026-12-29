@@ -190,6 +190,70 @@
             <p id="summaryAria" class="visually-hidden"></p>
         </section>
 
+        <!-- Music-First Rankings: Top Artists, Top Albums & Top Tracks -->
+        <section data-history-analysis class="mb-8" role="region" aria-label="Top Music" data-i18n-attr="aria-label:dashboard.rankings">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+                <h2 class="text-sm font-semibold text-fg-muted" data-i18n="dashboard.rankings">Top Music</h2>
+                <div role="group" aria-label="Ranking metric" data-i18n-attr="aria-label:aria.rankingMetric" id="rankingMetricControl"
+                    class="inline-flex rounded-lg bg-field border border-line-soft p-0.5 text-xs self-start">
+                    <button type="button" data-ranking-metric="plays"
+                        data-i18n="metric.plays" class="ranking-metric-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">Plays</button>
+                    <button type="button" data-ranking-metric="listen_time"
+                        data-i18n="metric.listenTime" class="ranking-metric-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">Listening time</button>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 rankings-grid">
+                <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.artists">Top Artists</h3>
+                    <p id="topArtistsSubtitle" class="text-xs text-fg-dim mb-4">Ranked by plays</p>
+                    <div id="topArtistsChartWrap" class="relative">
+                        <div id="topArtistsChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
+                        <div id="topArtistsChart" class="chart-container ranking-table" role="list" aria-label="Top artists by play count" aria-describedby="topArtistsChartSummary"></div>
+                        <div id="topArtistsChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
+                            <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
+                            <span data-i18n="empty.artists">No artist data</span>
+                        </div>
+                        <div id="topArtistsChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
+                            <span data-i18n="error.section">This section could not be loaded.</span>
+                        </div>
+                        <p id="topArtistsChartSummary" class="visually-hidden"></p>
+                    </div>
+                </div>
+                <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.albums">Top Albums</h3>
+                    <p id="topAlbumsSubtitle" class="text-xs text-fg-dim mb-4">Ranked by plays</p>
+                    <div id="topAlbumsChartWrap" class="relative">
+                        <div id="topAlbumsChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
+                        <div id="topAlbumsChart" class="chart-container ranking-table" role="list" aria-label="Top albums by play count" aria-describedby="topAlbumsChartSummary"></div>
+                        <div id="topAlbumsChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
+                            <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
+                            <span data-i18n="empty.albums">No album data</span>
+                        </div>
+                        <div id="topAlbumsChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
+                            <span data-i18n="error.section">This section could not be loaded.</span>
+                        </div>
+                        <p id="topAlbumsChartSummary" class="visually-hidden"></p>
+                    </div>
+                </div>
+                <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.topTracks">Top Tracks</h3>
+                    <p id="topTracksSubtitle" class="text-xs text-fg-dim mb-4">Ranked by plays</p>
+                    <div id="topTracksChartWrap" class="relative">
+                        <div id="topTracksChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
+                        <div id="topTracksChart" class="chart-container ranking-table" role="list" aria-label="Top tracks by play count" aria-describedby="topTracksChartSummary"></div>
+                        <div id="topTracksChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
+                            <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
+                            <span data-i18n="empty.tracks">No track data</span>
+                        </div>
+                        <div id="topTracksChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
+                            <span data-i18n="error.section">This section could not be loaded.</span>
+                        </div>
+                        <p id="topTracksChartSummary" class="visually-hidden"></p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
         <!-- Charts -->
         <section data-history-analysis class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-8" role="region" aria-label="Charts" data-i18n-attr="aria-label:dashboard.charts">
             <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
@@ -366,54 +430,6 @@
             </div>
         </section>
 
-        <!-- Top Artists & Top Albums -->
-        <section data-history-analysis class="mb-8" role="region" aria-label="Top Artists &amp; Albums" data-i18n-attr="aria-label:dashboard.rankings">
-            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
-                <h2 class="text-sm font-semibold text-fg-muted" data-i18n="dashboard.rankings">Top Artists &amp; Albums</h2>
-                <div role="group" aria-label="Ranking metric" data-i18n-attr="aria-label:aria.rankingMetric" id="rankingMetricControl"
-                    class="inline-flex rounded-lg bg-field border border-line-soft p-0.5 text-xs self-start">
-                    <button type="button" data-ranking-metric="plays"
-                        data-i18n="metric.plays" class="ranking-metric-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">Plays</button>
-                    <button type="button" data-ranking-metric="listen_time"
-                        data-i18n="metric.listenTime" class="ranking-metric-btn px-2.5 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">Listening time</button>
-                </div>
-            </div>
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
-                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.artists">Top Artists</h3>
-                    <p id="topArtistsSubtitle" class="text-xs text-fg-dim mb-4">Ranked by plays</p>
-                    <div id="topArtistsChartWrap" class="relative">
-                        <div id="topArtistsChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                        <div id="topArtistsChart" class="chart-container ranking-table" role="list" aria-label="Top artists by play count" aria-describedby="topArtistsChartSummary"></div>
-                        <div id="topArtistsChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
-                            <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
-                            <span data-i18n="empty.artists">No artist data</span>
-                        </div>
-                        <div id="topArtistsChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
-                            <span data-i18n="error.section">This section could not be loaded.</span>
-                        </div>
-                        <p id="topArtistsChartSummary" class="visually-hidden"></p>
-                    </div>
-                </div>
-                <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
-                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.albums">Top Albums</h3>
-                    <p id="topAlbumsSubtitle" class="text-xs text-fg-dim mb-4">Ranked by plays</p>
-                    <div id="topAlbumsChartWrap" class="relative">
-                        <div id="topAlbumsChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                        <div id="topAlbumsChart" class="chart-container ranking-table" role="list" aria-label="Top albums by play count" aria-describedby="topAlbumsChartSummary"></div>
-                        <div id="topAlbumsChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
-                            <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
-                            <span data-i18n="empty.albums">No album data</span>
-                        </div>
-                        <div id="topAlbumsChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
-                            <span data-i18n="error.section">This section could not be loaded.</span>
-                        </div>
-                        <p id="topAlbumsChartSummary" class="visually-hidden"></p>
-                    </div>
-                </div>
-            </div>
-        </section>
-
         <!-- Server sources -->
         <section data-history-analysis class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft mb-8" role="region" aria-label="Server source analysis" data-i18n-attr="aria-label:aria.serverSources">
             <div class="flex items-center justify-between gap-3 mb-1">
@@ -535,7 +551,10 @@
                 <div class="entity-detail-heading">
                     <p id="entityDetailType" class="entity-detail-eyebrow">Artist details</p>
                     <h2 id="entityDetailName" class="entity-detail-name">—</h2>
-                    <p id="entityDetailArtist" class="entity-detail-artist hidden"></p>
+                    <div id="entityDetailSublinks" class="entity-detail-sublinks hidden">
+                        <button id="entityDetailArtist" type="button" class="entity-detail-artist entity-detail-sublink hidden"></button>
+                        <button id="entityDetailAlbum" type="button" class="entity-detail-album entity-detail-sublink hidden"></button>
+                    </div>
                     <div id="entityDetailScope" class="entity-detail-scope" aria-label="Current statistics scope"
                         data-i18n-attr="aria-label:entity.scope"></div>
                 </div>
