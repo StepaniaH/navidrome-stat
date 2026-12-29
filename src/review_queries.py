@@ -5,20 +5,22 @@ queries in :mod:`src.stats_queries` so review and dashboard rankings share
 one metric implementation.
 """
 
+import time
 from calendar import monthrange
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import aiosqlite
 
 from src import config
 from src.core_types import (
     DurationQuality,
-    classify_history_duration_quality,
     combine_duration_qualities,
 )
 from src.review_highlights import review_highlights
-from src.sqlite import connect_db
-from src.stats_queries import get_top_albums, get_top_artists
+from src.runtime_state import runtime_state
+from src.sqlite import connect_db, read_snapshot
+from src.stats_queries import get_top_albums, get_top_artists, get_top_tracks
+from src.stats_read_repository import QUERY_BUDGET_SECONDS
 from src.windows import (
     TIMEZONE_DEFAULT,
     _played_at_to_local_datetime,
@@ -33,6 +35,48 @@ def _path(db_path: str | None = None) -> str:
     return config.DATABASE_PATH if db_path is None else db_path
 
 
+async def _available_years(
+    db: aiosqlite.Connection,
+    identity_pred: str,
+    identity_params: list,
+    *,
+    tz,
+    requested_year: int,
+) -> list[int]:
+    """Return distinct local calendar years present in history, sorted descending."""
+    years: set[int] = {requested_year, datetime.now(tz).year}
+    tz_obj = timezone.utc if getattr(tz, "key", None) == "UTC" else tz
+    async with db.execute(
+        f"""
+        SELECT DISTINCT
+            CASE
+                WHEN strftime('%m-%d', played_at_epoch, 'unixepoch') IN ('01-01', '12-31')
+                THEN played_at_epoch - ((played_at_epoch % 900 + 900) % 900)
+                ELSE unixepoch(strftime('%Y-06-15 12:00:00', played_at_epoch, 'unixepoch'))
+            END AS sample_epoch,
+            NULL AS played_at
+        FROM play_history
+        WHERE ({identity_pred}) AND played_at_epoch IS NOT NULL
+        UNION ALL
+        SELECT NULL AS sample_epoch, played_at
+        FROM play_history
+        WHERE ({identity_pred}) AND played_at_epoch IS NULL
+        """,
+        identity_params * 2,
+    ) as cursor:
+        async for row in cursor:
+            if row[0] is not None:
+                try:
+                    years.add(datetime.fromtimestamp(int(row[0]), tz_obj).year)
+                except (OSError, OverflowError, ValueError):
+                    continue
+            elif row[1] is not None:
+                local = _played_at_to_local_datetime(row[1], tz)
+                if local is not None:
+                    years.add(local.year)
+    return sorted(years, reverse=True)
+
+
 async def get_review_summary(
     year: int,
     timezone_name: str = TIMEZONE_DEFAULT,
@@ -41,14 +85,16 @@ async def get_review_summary(
     username: str | None = None,
     artist_mode: str = "combined",
     month: int | None = None,
+    metric: str = "plays",
 ):
     """Aggregate one local calendar year or month for the review page.
 
-    Hour, weekday, and active-day buckets come from one scan so DST-local
-    bucketing matches the rest of the dashboard; top lists use grouped
-    queries over the same window.
+    All subqueries execute inside one SQLite read snapshot; time distributions
+    pre-aggregate by aligned 900-second UTC epoch buckets before local conversion.
     """
     tz = resolve_timezone(timezone_name)
+    if metric not in ("plays", "listen_time"):
+        raise ValueError(f"unknown ranking metric: {metric!r}")
     if month is not None and not 1 <= month <= 12:
         raise ValueError("month must be between 1 and 12")
     if month is None:
@@ -65,152 +111,6 @@ async def get_review_summary(
     pred, params = _window_predicate(0, timezone_name, start, end)
     pred, params = _source_predicate(pred, params, source_id)
     pred, params = _username_predicate(pred, params, username)
-
-    path = _path(db_path)
-    hourly_counts = [0] * 24
-    hourly_listen_sec = [0] * 24
-    weekday_counts = [0] * 7
-    weekday_listen_sec = [0] * 7
-    monthly_counts = [0] * 12
-    monthly_listen_sec = [0] * 12
-    daily_counts: dict[date, int] = {}
-    daily_listen_sec: dict[date, int] = {}
-    active_dates: set[date] = set()
-    total_plays = 0
-    total_listen_sec = 0
-    duration_quality_counts: dict[DurationQuality, int] = {
-        "reported": 0,
-        "estimated": 0,
-        "lower_bound": 0,
-        "unknown": 0,
-    }
-    play_source_counts: dict[str, int] = {}
-    unique_tracks: set[str] = set()
-    first_local: datetime | None = None
-    last_local: datetime | None = None
-
-    async with connect_db(path) as db:
-        async with db.execute(
-            f"""
-            SELECT played_at, listen_duration_sec,
-                   COALESCE(source, 'poller') AS source,
-                   session_id,
-                   COALESCE(finalized, 1) AS finalized,
-                   COALESCE(duration_confidence, 'estimated') AS duration_confidence,
-                   COALESCE(source_id, 'legacy') || char(31) || COALESCE(track_id, '') AS track_key
-            FROM play_history
-            WHERE {pred}
-            """,
-            params,
-        ) as cursor:
-            async for (
-                played_at,
-                listen_sec,
-                play_source,
-                session_id,
-                finalized,
-                duration_confidence,
-                track_key,
-            ) in cursor:
-                local = _played_at_to_local_datetime(played_at, tz)
-                if local is None:
-                    continue
-                seconds = int(listen_sec or 0)
-                quality = classify_history_duration_quality(
-                    listen_duration_sec=listen_sec,
-                    source=play_source,
-                    session_id=session_id,
-                    finalized=finalized,
-                    duration_confidence=duration_confidence,
-                )
-                total_plays += 1
-                total_listen_sec += seconds
-                duration_quality_counts[quality] += 1
-                source_key = str(play_source or "poller")
-                play_source_counts[source_key] = play_source_counts.get(source_key, 0) + 1
-                unique_tracks.add(track_key)
-                hourly_counts[local.hour] += 1
-                hourly_listen_sec[local.hour] += seconds
-                weekday_counts[local.weekday()] += 1
-                weekday_listen_sec[local.weekday()] += seconds
-                monthly_counts[local.month - 1] += 1
-                monthly_listen_sec[local.month - 1] += seconds
-                daily_counts[local.date()] = daily_counts.get(local.date(), 0) + 1
-                daily_listen_sec[local.date()] = (
-                    daily_listen_sec.get(local.date(), 0) + seconds
-                )
-                active_dates.add(local.date())
-                if first_local is None or local < first_local:
-                    first_local = local
-                if last_local is None or local > last_local:
-                    last_local = local
-
-    longest_streak = 0
-    current_streak = 0
-    previous_date: date | None = None
-    for active_date in sorted(active_dates):
-        if previous_date is not None and (active_date - previous_date).days == 1:
-            current_streak += 1
-        else:
-            current_streak = 1
-        longest_streak = max(longest_streak, current_streak)
-        previous_date = active_date
-
-    raw_artists = await get_top_artists(
-        artist_mode=artist_mode,
-        limit=10,
-        days=0,
-        timezone_name=timezone_name,
-        metric="plays",
-        db_path=db_path,
-        source_id=source_id,
-        username=username,
-        start_date=start,
-        end_date=end,
-    )
-    top_artists = [{**entry, "name": entry.get("artist")} for entry in raw_artists]
-    raw_albums = await get_top_albums(
-        limit=10,
-        days=0,
-        timezone_name=timezone_name,
-        metric="listen_time",
-        db_path=db_path,
-        source_id=source_id,
-        username=username,
-        start_date=start,
-        end_date=end,
-    )
-    top_albums = [{**entry, "name": entry.get("album")} for entry in raw_albums]
-
-    async with connect_db(path) as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute(
-            f"""
-            SELECT COALESCE(title, '') AS name,
-                   COALESCE(source_id, 'legacy') || char(31) || COALESCE(track_id, '') AS track_key,
-                   COUNT(*) AS count,
-                   COALESCE(SUM(COALESCE(listen_duration_sec, 0)), 0) AS value
-            FROM play_history
-            WHERE {pred}
-            GROUP BY track_key
-            ORDER BY count DESC, value DESC, name ASC
-            LIMIT 10
-            """,
-            params,
-        ) as cursor:
-            track_rows = await cursor.fetchall()
-
-    top_tracks = [
-        {
-            "name": row["name"] or "-",
-            "source_id": row["track_key"].split("\x1f", 1)[0],
-            "track_id": row["track_key"].split("\x1f", 1)[1] if "\x1f" in row["track_key"] else "",
-            "count": int(row["count"] or 0),
-            "total_listen_sec": int(row["value"] or 0),
-            "value": int(row["value"] or 0),
-        }
-        for row in track_rows
-    ]
 
     previous_pred, previous_params = _window_predicate(
         0,
@@ -234,19 +134,269 @@ async def get_review_summary(
         identity_params,
         username,
     )
-    async with connect_db(path) as db:
-        async with db.execute(
-            f"SELECT COUNT(*) FROM play_history WHERE {previous_pred}",
-            previous_params,
-        ) as cursor:
-            previous_total_plays = int((await cursor.fetchone())[0] or 0)
 
-    highlights = await review_highlights(
-        path, identity_pred, identity_params, window_params,
-        previous_pred, previous_params, top_artists, artist_mode,
-    )
+    path = _path(db_path)
+    hourly_counts = [0] * 24
+    hourly_listen_sec = [0] * 24
+    weekday_counts = [0] * 7
+    weekday_listen_sec = [0] * 7
+    monthly_counts = [0] * 12
+    monthly_listen_sec = [0] * 12
+    daily_counts: dict[date, int] = {}
+    daily_listen_sec: dict[date, int] = {}
+    active_dates: set[date] = set()
+    total_plays = 0
+    total_listen_sec = 0
+    duration_quality_counts: dict[DurationQuality, int] = {
+        "reported": 0,
+        "estimated": 0,
+        "lower_bound": 0,
+        "unknown": 0,
+    }
+    play_source_counts: dict[str, int] = {}
+    unique_tracks = 0
+    first_local: datetime | None = None
+    last_local: datetime | None = None
+    tz_obj = timezone.utc if getattr(tz, "key", None) == "UTC" else tz
+    epoch_bucket_900 = "played_at_epoch - ((played_at_epoch % 900 + 900) % 900)"
+
+    started = time.perf_counter()
+    try:
+        async with read_snapshot(path):
+            async with connect_db(path) as db:
+                # 1. Time buckets pre-aggregated by aligned 900s UTC intervals.
+                async with db.execute(
+                    f"""
+                    SELECT
+                        {epoch_bucket_900} AS bucket_epoch,
+                        NULL AS played_at,
+                        COUNT(*) AS play_count,
+                        COALESCE(SUM(listen_duration_sec), 0) AS listen_sec
+                    FROM play_history
+                    WHERE ({pred}) AND played_at_epoch IS NOT NULL
+                    GROUP BY bucket_epoch
+                    UNION ALL
+                    SELECT
+                        NULL AS bucket_epoch,
+                        played_at,
+                        1 AS play_count,
+                        COALESCE(listen_duration_sec, 0) AS listen_sec
+                    FROM play_history
+                    WHERE ({pred}) AND played_at_epoch IS NULL
+                    """,
+                    params * 2,
+                ) as cursor:
+                    async for bucket_epoch, played_at, play_count, listen_sec in cursor:
+                        try:
+                            local = (
+                                datetime.fromtimestamp(int(bucket_epoch), tz_obj)
+                                if bucket_epoch is not None
+                                else _played_at_to_local_datetime(played_at, tz)
+                            )
+                        except (OSError, OverflowError, ValueError):
+                            continue
+                        if local is None:
+                            continue
+                        count = int(play_count or 0)
+                        seconds = int(listen_sec or 0)
+                        hourly_counts[local.hour] += count
+                        hourly_listen_sec[local.hour] += seconds
+                        weekday_counts[local.weekday()] += count
+                        weekday_listen_sec[local.weekday()] += seconds
+                        monthly_counts[local.month - 1] += count
+                        monthly_listen_sec[local.month - 1] += seconds
+                        local_day = local.date()
+                        daily_counts[local_day] = daily_counts.get(local_day, 0) + count
+                        daily_listen_sec[local_day] = (
+                            daily_listen_sec.get(local_day, 0) + seconds
+                        )
+                        active_dates.add(local_day)
+
+                # 2. Totals, duration quality breakdown, and provenance counts.
+                async with db.execute(
+                    f"""
+                    SELECT
+                        COALESCE(source, 'poller') AS play_source,
+                        CASE
+                            WHEN listen_duration_sec IS NULL THEN 'unknown'
+                            WHEN duration_confidence = 'lower_bound' THEN 'lower_bound'
+                            WHEN COALESCE(source, 'poller') = 'poller'
+                                 AND (NULLIF(session_id, '') IS NULL OR COALESCE(finalized, 1) = 0)
+                                 THEN 'lower_bound'
+                            WHEN COALESCE(source, 'poller') = 'poller' THEN 'estimated'
+                            WHEN duration_confidence = 'reported' THEN 'reported'
+                            ELSE 'estimated'
+                        END AS quality,
+                        COUNT(*) AS play_count,
+                        COALESCE(SUM(listen_duration_sec), 0) AS listen_sec
+                    FROM play_history
+                    WHERE {pred}
+                    GROUP BY play_source, quality
+                    """,
+                    params,
+                ) as cursor:
+                    async for play_source, quality, play_count, listen_sec in cursor:
+                        count = int(play_count or 0)
+                        seconds = int(listen_sec or 0)
+                        total_plays += count
+                        total_listen_sec += seconds
+                        duration_quality_counts[quality] += count
+                        source_key = str(play_source or "poller")
+                        play_source_counts[source_key] = (
+                            play_source_counts.get(source_key, 0) + count
+                        )
+
+                # 3. Unique tracks and exact first/last timestamps.
+                async with db.execute(
+                    f"""
+                    SELECT
+                        COUNT(DISTINCT (
+                            COALESCE(source_id, 'legacy') || char(31) ||
+                            CASE
+                                WHEN NULLIF(track_id, '') IS NOT NULL
+                                    THEN 'id:' || track_id
+                                ELSE 'legacy:' || COALESCE(title, '') || char(31)
+                                     || COALESCE(artist, '') || char(31)
+                                     || COALESCE(album, '')
+                            END
+                        )) AS unique_tracks,
+                        MIN(played_at_epoch) AS min_epoch,
+                        MAX(played_at_epoch) AS max_epoch
+                    FROM play_history
+                    WHERE {pred}
+                    """,
+                    params,
+                ) as cursor:
+                    summary_row = await cursor.fetchone()
+                unique_tracks = int(summary_row[0] or 0)
+                min_epoch, max_epoch = summary_row[1], summary_row[2]
+                if min_epoch is not None:
+                    async with db.execute(
+                        f"SELECT played_at FROM play_history WHERE ({pred}) AND played_at_epoch = ?",
+                        [*params, min_epoch],
+                    ) as cursor:
+                        for (played_at,) in await cursor.fetchall():
+                            local = _played_at_to_local_datetime(played_at, tz)
+                            if local is not None:
+                                if first_local is None or local < first_local:
+                                    first_local = local
+                                if max_epoch == min_epoch and (
+                                    last_local is None or local > last_local
+                                ):
+                                    last_local = local
+                if max_epoch is not None and max_epoch != min_epoch:
+                    async with db.execute(
+                        f"SELECT played_at FROM play_history WHERE ({pred}) AND played_at_epoch = ?",
+                        [*params, max_epoch],
+                    ) as cursor:
+                        for (played_at,) in await cursor.fetchall():
+                            local = _played_at_to_local_datetime(played_at, tz)
+                            if local is not None and (last_local is None or local > last_local):
+                                last_local = local
+
+                async with db.execute(
+                    f"SELECT COUNT(*) FROM play_history WHERE {previous_pred}",
+                    previous_params,
+                ) as cursor:
+                    previous_total_plays = int((await cursor.fetchone())[0] or 0)
+
+                available_years = await _available_years(
+                    db,
+                    identity_pred,
+                    identity_params,
+                    tz=tz,
+                    requested_year=year,
+                )
+
+            raw_artists = await get_top_artists(
+                artist_mode=artist_mode,
+                limit=10,
+                days=0,
+                timezone_name=timezone_name,
+                metric=metric,
+                db_path=path,
+                source_id=source_id,
+                username=username,
+                start_date=start,
+                end_date=end,
+            )
+            top_artists = [{**entry, "name": entry.get("artist")} for entry in raw_artists]
+            raw_albums = await get_top_albums(
+                limit=10,
+                days=0,
+                timezone_name=timezone_name,
+                metric=metric,
+                db_path=path,
+                source_id=source_id,
+                username=username,
+                start_date=start,
+                end_date=end,
+            )
+            top_albums = [
+                {
+                    **entry,
+                    "name": entry.get("album"),
+                    "cover_art_id": entry.get("album_id"),
+                }
+                for entry in raw_albums
+            ]
+            raw_tracks = await get_top_tracks(
+                limit=10,
+                days=0,
+                timezone_name=timezone_name,
+                metric=metric,
+                db_path=path,
+                source_id=source_id,
+                username=username,
+                start_date=start,
+                end_date=end,
+            )
+            top_tracks = [
+                {
+                    "name": entry.get("title") or "-",
+                    "track_id": entry.get("track_id"),
+                    "artist": entry.get("artist"),
+                    "album": entry.get("album"),
+                    "album_id": entry.get("album_id"),
+                    "cover_art_id": entry.get("cover_art_id"),
+                    "source_id": entry.get("source_id"),
+                    "count": entry["count"],
+                    "total_listen_sec": entry["total_listen_sec"],
+                    "value": entry["value"],
+                }
+                for entry in raw_tracks
+            ]
+
+            highlights = await review_highlights(
+                path,
+                identity_pred,
+                identity_params,
+                window_params,
+                previous_pred,
+                previous_params,
+                top_artists,
+                artist_mode,
+            )
+    finally:
+        runtime_state.record_stats_query(
+            "review",
+            time.perf_counter() - started,
+            budget_seconds=QUERY_BUDGET_SECONDS,
+        )
+
     if not previous_total_plays:
-        highlights['rising_artist'] = None
+        highlights["rising_artist"] = None
+
+    longest_streak = 0
+    current_streak = 0
+    previous_date: date | None = None
+    for active_date in sorted(active_dates):
+        if previous_date is not None and (active_date - previous_date).days == 1:
+            current_streak += 1
+        else:
+            current_streak = 1
+        longest_streak = max(longest_streak, current_streak)
+        previous_date = active_date
 
     biggest_month = None
     if total_plays:
@@ -268,6 +418,8 @@ async def get_review_summary(
         "period": "month" if month is not None else "year",
         "year": year,
         "month": month,
+        "metric": metric,
+        "available_years": available_years,
         "period_start": start.isoformat(),
         "period_end": end.isoformat(),
         "timezone": timezone_name,
@@ -285,7 +437,7 @@ async def get_review_summary(
         "duration_coverage_pct": duration_coverage_pct,
         "duration_quality_counts": duration_quality_counts,
         "play_source_counts": play_source_counts,
-        "unique_tracks": len(unique_tracks),
+        "unique_tracks": unique_tracks,
         **highlights,
         "active_days": len(active_dates),
         "longest_streak_days": longest_streak,
@@ -294,11 +446,11 @@ async def get_review_summary(
         "biggest_month": biggest_month,
         "monthly": [
             {
-                "month": f"{year:04d}-{month:02d}",
-                "count": monthly_counts[month - 1],
-                "total_listen_sec": monthly_listen_sec[month - 1],
+                "month": f"{year:04d}-{m:02d}",
+                "count": monthly_counts[m - 1],
+                "total_listen_sec": monthly_listen_sec[m - 1],
             }
-            for month in range(1, 13)
+            for m in range(1, 13)
         ],
         "daily": [] if month is None else [
             {

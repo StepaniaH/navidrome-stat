@@ -62,7 +62,13 @@ class ArtistMetadataResolver:
         self._remember(track_id, artists, self.CACHE_TTL_SEC if artists else ttl)
         return [dict(artist) for artist in artists]
 
-    async def enrich_entries(self, entries):
+    async def enrich_entries(
+        self,
+        entries,
+        *,
+        require_player_id: bool = True,
+        max_lookups: int | None = None,
+    ):
         if isinstance(entries, dict):
             entries = [entries]
         if not isinstance(entries, list):
@@ -79,11 +85,14 @@ class ArtistMetadataResolver:
             if artists:
                 entry["artists"] = artists
                 self._remember(track_id, artists, self.CACHE_TTL_SEC)
-            elif entry.get("playerId") is not None:
+            elif not require_player_id or entry.get("playerId") is not None:
                 missing.setdefault(track_id, []).append(entry)
 
-        # Process cached tracks first, then at most one bounded parallel batch.
-        # Remaining tracks are eligible on later polls as earlier results cache.
+        if not hasattr(self.client, "get_song"):
+            return enriched
+
+        # Process cached tracks first, then bounded parallel batches.
+        lookup_limit = self.LOOKUPS_PER_POLL if max_lookups is None else max_lookups
         lookups = []
         for track_id, targets in missing.items():
             cached = self._cached(track_id)
@@ -91,11 +100,13 @@ class ArtistMetadataResolver:
                 for entry in targets:
                     if cached:
                         entry["artists"] = [dict(artist) for artist in cached]
-            elif len(lookups) < self.LOOKUPS_PER_POLL:
+            elif len(lookups) < lookup_limit:
                 lookups.append(track_id)
-        results = await asyncio.gather(*(self.get_artists(track_id) for track_id in lookups))
-        for track_id, artists in zip(lookups, results):
-            if artists:
-                for entry in missing[track_id]:
-                    entry["artists"] = [dict(artist) for artist in artists]
+        for batch_start in range(0, len(lookups), self.LOOKUPS_PER_POLL):
+            batch = lookups[batch_start : batch_start + self.LOOKUPS_PER_POLL]
+            results = await asyncio.gather(*(self.get_artists(track_id) for track_id in batch))
+            for track_id, artists in zip(batch, results):
+                if artists:
+                    for entry in missing[track_id]:
+                        entry["artists"] = [dict(artist) for artist in artists]
         return enriched

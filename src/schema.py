@@ -7,7 +7,7 @@ import aiosqlite
 from src import config
 from src.sqlite import connect_db
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 LEGACY_SOURCE_ID = "legacy"
 LEGACY_SOURCE_NAME = "Legacy environment source"
 
@@ -380,6 +380,30 @@ async def _apply_migrations(db: aiosqlite.Connection, db_path: str) -> None:
             if "artists" not in columns:
                 await db.execute(f"ALTER TABLE {table} ADD COLUMN artists TEXT")
         await _set_schema_version(db, 14)
+
+    if version < 15:
+        await db.execute(
+            "UPDATE play_attempts SET source_id = ? WHERE source_id IS NULL",
+            (LEGACY_SOURCE_ID,),
+        )
+        await db.execute("DROP INDEX IF EXISTS idx_play_history_source_id")
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_play_history_source_artist_epoch
+            ON play_history(source_id, artist, played_at_epoch DESC)
+        """)
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_play_history_source_album_id_epoch
+            ON play_history(source_id, album_id, played_at_epoch DESC)
+        """)
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_play_history_source_track_id_epoch
+            ON play_history(source_id, track_id, played_at_epoch DESC)
+        """)
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_play_history_client_epoch
+            ON play_history(client_name, played_at_epoch DESC)
+        """)
+        await _set_schema_version(db, 15)
 
 
 async def _encrypt_saved_credentials(db: aiosqlite.Connection, db_path: str) -> None:

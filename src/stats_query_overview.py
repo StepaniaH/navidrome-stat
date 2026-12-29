@@ -1,6 +1,6 @@
 """User, source, client, transcoding, and summary statistics."""
 
-from datetime import date
+from datetime import date, datetime, timezone
 
 import aiosqlite
 
@@ -337,21 +337,9 @@ async def get_summary(
         ) as cursor:
             row = await cursor.fetchone()
 
-        def local_date(played_at):
-            result = _played_at_to_local_date(played_at, tz)
-            return result.isoformat() if result else None
-
-        await db.create_function("summary_local_date", 1, local_date, deterministic=True)
-        local_date_sql = "summary_local_date(played_at)"
-        if timezone_name == "UTC":
-            local_date_sql = (
-                "CASE WHEN played_at_epoch IS NULL THEN summary_local_date(played_at) "
-                "ELSE date(played_at_epoch, 'unixepoch') END"
-            )
         async with db.execute(
             f"""
-            SELECT {local_date_sql} AS local_date,
-                   COALESCE(source, 'poller') AS play_source,
+            SELECT COALESCE(source, 'poller') AS play_source,
                    CASE
                        WHEN listen_duration_sec IS NULL THEN 'unknown'
                        WHEN duration_confidence = 'lower_bound' THEN 'lower_bound'
@@ -364,17 +352,43 @@ async def get_summary(
                    END AS quality,
                    COUNT(*) AS count
             FROM play_history WHERE {cur_pred}
-            GROUP BY local_date, play_source, quality
+            GROUP BY play_source, quality
             """,
             cur_params,
         ) as cursor:
             async for current in cursor:
-                if current["local_date"] is not None:
-                    local_dates.add(date.fromisoformat(current["local_date"]))
                 count = int(current["count"])
                 duration_quality_counts[current["quality"]] += count
                 source = current["play_source"]
                 play_source_counts[source] = play_source_counts.get(source, 0) + count
+
+        epoch_bucket_900 = "played_at_epoch - ((played_at_epoch % 900 + 900) % 900)"
+        tz_obj = timezone.utc if getattr(tz, "key", None) == "UTC" else tz
+        async with db.execute(
+            f"""
+            SELECT {epoch_bucket_900} AS bucket_epoch, NULL AS played_at
+            FROM play_history
+            WHERE ({cur_pred}) AND played_at_epoch IS NOT NULL
+            GROUP BY bucket_epoch
+            UNION ALL
+            SELECT NULL AS bucket_epoch, played_at
+            FROM play_history
+            WHERE ({cur_pred}) AND played_at_epoch IS NULL
+            """,
+            cur_params * 2,
+        ) as cursor:
+            async for bucket_row in cursor:
+                if bucket_row[0] is not None:
+                    try:
+                        local_dates.add(
+                            datetime.fromtimestamp(int(bucket_row[0]), tz_obj).date()
+                        )
+                    except (OSError, OverflowError, ValueError):
+                        continue
+                elif bucket_row[1] is not None:
+                    parsed_date = _played_at_to_local_date(bucket_row[1], tz)
+                    if parsed_date is not None:
+                        local_dates.add(parsed_date)
 
         total_plays = int(row["total_plays"] or 0)
         total_listen_sec = int(row["total_listen_sec"] or 0)

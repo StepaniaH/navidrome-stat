@@ -8,11 +8,12 @@ from typing import Any
 
 import httpx
 
-from src.privacy_ops import get_storage_stats
+from src import config
 from src.runtime_state import runtime_state
 from src.schemas import SUBSONIC_AUTH_ERROR_CODES
 from src.server_registry import list_servers
 from src.source_config import has_full_config, resolve_effective_source_config
+from src.sqlite import connect_db
 
 
 def subsonic_error_code(data: Any) -> int | None:
@@ -120,6 +121,13 @@ def _diagnostic_category(
     return "starting"
 
 
+async def _history_record_count() -> int:
+    async with connect_db(config.DATABASE_PATH) as db:
+        async with db.execute("SELECT COUNT(*) FROM play_history") as cursor:
+            row = await cursor.fetchone()
+    return int(row[0] or 0) if row else 0
+
+
 async def build_connection_diagnostics() -> dict[str, Any]:
     """Return a redacted aggregate suitable for authenticated settings UI."""
     servers = await list_servers()
@@ -135,7 +143,7 @@ async def build_connection_diagnostics() -> dict[str, Any]:
         source_ids = ["legacy"] if configured else []
         configured_count = int(configured)
 
-    storage = await get_storage_stats()
+    history_records = await _history_record_count()
     snapshots = [runtime_state.collector_snapshot(source_id) for source_id in source_ids]
     now = datetime.now(timezone.utc)
     retry_values = [
@@ -151,7 +159,7 @@ async def build_connection_diagnostics() -> dict[str, Any]:
     category = _diagnostic_category(
         configured=configured,
         enabled_count=len(enabled),
-        history_records=storage["history_records"],
+        history_records=history_records,
         snapshots=snapshots,
     )
     return {
@@ -159,7 +167,7 @@ async def build_connection_diagnostics() -> dict[str, Any]:
         "category": category,
         "configured_connection_count": configured_count,
         "enabled_connection_count": len(enabled),
-        "history_record_count": storage["history_records"],
+        "history_record_count": history_records,
         "healthy_collector_count": sum(
             snapshot.get("status") == "running" for snapshot in snapshots
         ),

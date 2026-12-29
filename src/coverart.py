@@ -9,11 +9,14 @@ hits and (time-boxed) misses in the ``album_art_map`` table.
 
 import asyncio
 import hashlib
+import os
+import tempfile
 import threading
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from weakref import WeakKeyDictionary
 
 from src import config
@@ -92,6 +95,10 @@ class CoverArtService:
         self._cache_io_guard = threading.RLock()
         self._tracked_bytes: int | None = None
         self._request_slots = WeakKeyDictionary()
+        self._client_pools: WeakKeyDictionary[
+            asyncio.AbstractEventLoop,
+            dict[str, tuple[tuple[str, str, str], Any]],
+        ] = WeakKeyDictionary()
         self._request_timeout_sec = request_timeout_sec
         self._queue_timeout_sec = queue_timeout_sec
         runtime_state.set_coverart_cache_limit(max_bytes)
@@ -130,6 +137,15 @@ class CoverArtService:
                 if entry.users == 0 and self._locks.get(key) is entry:
                     self._locks.pop(key, None)
 
+    def _loop_client_pool(self) -> dict[str, tuple[tuple[str, str, str], Any]]:
+        loop = asyncio.get_running_loop()
+        with self._cache_io_guard:
+            pool = self._client_pools.get(loop)
+            if pool is None:
+                pool = {}
+                self._client_pools[loop] = pool
+            return pool
+
     async def _client_for(self, source_id: str):
         credentials = await credentials_for_source(source_id)
         if credentials is None and source_id == "legacy":
@@ -143,11 +159,50 @@ class CoverArtService:
                 }
         if credentials is None:
             return None
-        return self._client_factory(
+        signature = (
+            str(credentials["url"]),
+            str(credentials["user"]),
+            str(credentials["password"]),
+        )
+        pool = self._loop_client_pool()
+        existing = pool.get(source_id)
+        if existing is not None:
+            existing_sig, existing_client = existing
+            if existing_sig == signature:
+                return existing_client
+            pool.pop(source_id, None)
+            try:
+                await existing_client.close()
+            except Exception:
+                pass
+        client = self._client_factory(
             url=credentials["url"],
             user=credentials["user"],
             password=credentials["password"],
         )
+        pool[source_id] = (signature, client)
+        return client
+
+    async def _evict_client(self, source_id: str, client: Any) -> None:
+        pool = self._loop_client_pool()
+        existing = pool.get(source_id)
+        if existing is not None and existing[1] is client:
+            pool.pop(source_id, None)
+        try:
+            await client.close()
+        except Exception:
+            pass
+
+    async def aclose(self) -> None:
+        """Close all pooled Navidrome clients for the active event loop."""
+        pool = self._loop_client_pool()
+        clients = [entry[1] for entry in pool.values()]
+        pool.clear()
+        for client in clients:
+            try:
+                await client.close()
+            except Exception:
+                pass
 
     async def load(self, source_id: str, item_id: str, size: int):
         return await self._load(source_id, item_id, size)
@@ -215,16 +270,16 @@ class CoverArtService:
                 size,
                 max_bytes=self._max_response_bytes,
             )
+        except asyncio.CancelledError:
+            await self._evict_client(source_id, client)
+            raise
         except Exception:
             return None
-        finally:
-            await client.close()
 
     def _read_cached(self, path: Path) -> tuple[bytes, str, int] | None:
         with self._cache_io_guard:
             if not path.exists():
                 return None
-            path.touch()
             data = path.read_bytes()
             content_type = self._cached_content_type(data)
             if content_type is not None and len(data) <= self._max_response_bytes:
@@ -236,8 +291,21 @@ class CoverArtService:
     def _store(self, path: Path, data: bytes) -> int:
         with self._cache_io_guard:
             self._cache_bytes()
-            path.write_bytes(data)
-            self._tracked_bytes += len(data)
+            previous_size = path.stat().st_size if path.exists() else 0
+            fd, tmp_name = tempfile.mkstemp(
+                dir=path.parent,
+                prefix=".tmp-",
+                suffix=".img",
+            )
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                os.replace(tmp_path, path)
+            except BaseException:
+                tmp_path.unlink(missing_ok=True)
+                raise
+            self._tracked_bytes = max(0, self._tracked_bytes - previous_size) + len(data)
             if self._tracked_bytes > self._max_bytes:
                 self._evict()
             return self._tracked_bytes
@@ -304,10 +372,11 @@ class CoverArtService:
             return None
         try:
             return await client.search3(album)
+        except asyncio.CancelledError:
+            await self._evict_client(source_id, client)
+            raise
         except Exception:
             return None
-        finally:
-            await client.close()
 
     @staticmethod
     async def _lookup_map(source_id: str, key: str):

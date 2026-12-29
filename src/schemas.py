@@ -159,6 +159,21 @@ class TopAlbumItem(BaseModel):
     source_id: Optional[str] = None
 
 
+class TopTrackItem(BaseModel):
+    track_id: Optional[str] = None
+    title: str
+    artist: Optional[str] = None
+    artist_id: Optional[str] = None
+    album: Optional[str] = None
+    album_id: Optional[str] = None
+    cover_art_id: Optional[str] = None
+    source_id: Optional[str] = None
+    source_name: Optional[str] = None
+    count: int
+    total_listen_sec: int = 0
+    value: int = 0
+
+
 class EntityTrendPoint(BaseModel):
     date: str
     play_count: int
@@ -209,9 +224,11 @@ class CollectionStatus(BaseModel):
 
 
 class EntityDetailResponse(BaseModel):
-    entity_type: Literal["artist", "album", "client"]
+    entity_type: Literal["artist", "album", "client", "track"]
     name: str
     artist: Optional[str] = None
+    album: Optional[str] = None
+    album_id: Optional[str] = None
     entity_id: Optional[str] = None
     cover_art_id: Optional[str] = None
     entity_source_id: Optional[str] = None
@@ -534,6 +551,7 @@ class DashboardSnapshot(BaseModel):
     available_servers: list[ServerOption]
     top_artists: list[TopArtistItem]
     top_albums: list[TopAlbumItem]
+    top_tracks: list[TopTrackItem] = Field(default_factory=list)
 
 
 SupporterTier = Literal["personal", "patron"]
@@ -623,6 +641,8 @@ class ReviewResponse(BaseModel):
     period: Literal["year", "month"] = "year"
     year: int
     month: Optional[int] = None
+    metric: Literal["plays", "listen_time"] = "plays"
+    available_years: list[int] = Field(default_factory=list)
     period_start: Optional[str] = None
     period_end: Optional[str] = None
     timezone: str = TIMEZONE_DEFAULT

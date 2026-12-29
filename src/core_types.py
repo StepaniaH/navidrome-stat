@@ -129,6 +129,7 @@ class PlaybackObservation:
     album: str | None = None
     album_id: str | None = None
     transcoded_content_type: str | None = None
+    duration_sec: float | None = None
     position_ms: float | None = None
     playback_rate: float = 1.0
     state: str | None = None
@@ -151,6 +152,7 @@ class PlaybackObservation:
             album=_text(value.get("album"), max_length=512),
             album_id=_text(value.get("albumId"), identifier=True),
             transcoded_content_type=_text(value.get("transcodedContentType")),
+            duration_sec=_number(value.get("duration")),
             position_ms=_number(value.get("positionMs")),
             playback_rate=_number(value.get("playbackRate")) or 1.0,
             state=_text(value.get("state")),
@@ -184,6 +186,7 @@ class PlaybackSession(PlaybackMetadata):
     last_position_ms: float | None
     duration_confidence: str
     paused: bool
+    track_duration_sec: NotRequired[float | None]
     committed: NotRequired[bool]
     last_checkpoint_duration_sec: NotRequired[float]
     artist_metadata_changed: NotRequired[bool]

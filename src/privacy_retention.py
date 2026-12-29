@@ -98,6 +98,12 @@ async def _play_attempt_storage_metrics(
 async def get_storage_stats(db_path: str | None = None) -> dict[str, int]:
     path = _path(db_path)
     database_bytes = os.path.getsize(path) if os.path.exists(path) else 0
+    wal_path = f"{path}-wal"
+    try:
+        if os.path.exists(wal_path):
+            database_bytes += os.path.getsize(wal_path)
+    except OSError:
+        pass
     async with connect_db(path) as db:
         history_records, history_bytes = await _play_history_storage_metrics(db)
         attempt_records, attempt_bytes = await _play_attempt_storage_metrics(db)
@@ -158,6 +164,13 @@ async def preview_retention_purge(
 async def apply_retention_purge(db_path: str | None = None) -> dict[str, int]:
     path = _path(db_path)
     days = await get_retention_days(path)
+    if days is None:
+        return {
+            "deleted": 0,
+            "history_deleted": 0,
+            "attempts_deleted": 0,
+            "retention_days": None,
+        }
     preview = await preview_retention_purge(days, path)
     if preview["records_to_delete"] == 0:
         return {

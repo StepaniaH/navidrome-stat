@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
+import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from math import isfinite
 from typing import Any, Literal
 
 from src.artist_credits import normalize_artists
@@ -13,12 +17,15 @@ from src.artist_credits import normalize_artists
 LISTENBRAINZ_MAX_PAYLOAD_BYTES = 10_240_000
 LISTENBRAINZ_MAX_LISTENS = 1_000
 LISTENBRAINZ_MIN_TIMESTAMP = 1_033_430_400
+LISTENBRAINZ_MAX_DURATION_SEC = 7 * 86_400
+LISTENBRAINZ_PLAYING_NOW_MAX_ENTRIES = 256
+LISTENBRAINZ_PLAYING_NOW_MIN_TTL_SEC = 300
 
 
 @dataclass(frozen=True, slots=True)
 class ListenBrainzIngestConfig:
     token: str
-    username: str
+    username: str | None
     source_id: str
     source_name: str
 
@@ -27,6 +34,63 @@ class ListenBrainzIngestConfig:
 class ParsedSubmission:
     listen_type: Literal["single", "import", "playing_now"]
     events: tuple[dict[str, Any], ...]
+    playing_now: dict[str, Any] | None = None
+
+
+class ListenBrainzPlayingNowStore:
+    """Bounded in-memory TTL store for ListenBrainz playing_now updates."""
+
+    def __init__(self, max_entries: int = LISTENBRAINZ_PLAYING_NOW_MAX_ENTRIES) -> None:
+        self._max_entries = max_entries
+        self._entries: OrderedDict[tuple[str, str], tuple[float, dict[str, Any]]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def _purge_expired_locked(self, now: float) -> None:
+        expired = [key for key, (expires, _entry) in self._entries.items() if expires <= now]
+        for key in expired:
+            self._entries.pop(key, None)
+
+    def set(self, entry: dict[str, Any]) -> None:
+        source_id = str(entry.get("source_id") or "listenbrainz")
+        username = str(entry.get("username") or "")
+        if not username:
+            return
+        duration = entry.get("duration_sec")
+        ttl = max(
+            (int(duration) + 30) if isinstance(duration, (int, float)) and duration > 0 else 0,
+            LISTENBRAINZ_PLAYING_NOW_MIN_TTL_SEC,
+        )
+        now = time.monotonic()
+        key = (source_id, username)
+        with self._lock:
+            self._purge_expired_locked(now)
+            self._entries[key] = (now + ttl, dict(entry))
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._max_entries:
+                self._entries.popitem(last=False)
+
+    def clear(self, source_id: str, username: str) -> None:
+        with self._lock:
+            self._entries.pop((source_id, username), None)
+
+    def clear_user(self, username: str) -> None:
+        with self._lock:
+            keys = [key for key in self._entries if key[1] == username]
+            for key in keys:
+                self._entries.pop(key, None)
+
+    def active(self) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        with self._lock:
+            self._purge_expired_locked(now)
+            return [dict(entry) for _expires, entry in self._entries.values()]
+
+    def reset(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
+playing_now_store = ListenBrainzPlayingNowStore()
 
 
 def _env_text(name: str) -> str | None:
@@ -44,13 +108,9 @@ def load_ingest_config() -> ListenBrainzIngestConfig | None:
     if token is None:
         return None
     username = _env_text("LISTENBRAINZ_INGEST_USERNAME")
-    if username is None:
-        raise RuntimeError(
-            "LISTENBRAINZ_INGEST_USERNAME is required when the receiver is enabled"
-        )
     source_id = _env_text("LISTENBRAINZ_INGEST_SOURCE_ID") or "listenbrainz"
     source_name = _env_text("LISTENBRAINZ_INGEST_SOURCE_NAME") or "ListenBrainz receiver"
-    if len(username) > 128:
+    if username is not None and len(username) > 128:
         raise RuntimeError("LISTENBRAINZ_INGEST_USERNAME must be at most 128 characters")
     if len(source_id) > 128:
         raise RuntimeError("LISTENBRAINZ_INGEST_SOURCE_ID must be at most 128 characters")
@@ -84,6 +144,37 @@ def _optional_text(value: Any, *, max_length: int = 1_024) -> str | None:
     return normalized[:max_length]
 
 
+def _resolve_event_username(item: dict[str, Any], config: ListenBrainzIngestConfig) -> str:
+    if config.username is not None:
+        return config.username
+    raw = item.get("user_name")
+    if not isinstance(raw, str) or not raw.strip() or len(raw.strip()) > 128:
+        raise ValueError("user_name is required when LISTENBRAINZ_INGEST_USERNAME is not set")
+    return raw.strip()
+
+
+def _parse_duration_sec(additional: dict[str, Any]) -> int | None:
+    duration_ms = additional.get("duration_ms")
+    if (
+        not isinstance(duration_ms, bool)
+        and isinstance(duration_ms, (int, float))
+        and isfinite(duration_ms)
+        and duration_ms > 0
+    ):
+        sec = round(duration_ms / 1000)
+        return max(1, min(int(sec), LISTENBRAINZ_MAX_DURATION_SEC))
+    duration = additional.get("duration")
+    if (
+        not isinstance(duration, bool)
+        and isinstance(duration, (int, float))
+        and isfinite(duration)
+        and duration > 0
+    ):
+        sec = round(duration)
+        return max(1, min(int(sec), LISTENBRAINZ_MAX_DURATION_SEC))
+    return None
+
+
 def _track_identity(artist: str, title: str, additional: dict[str, Any]) -> str:
     recording_mbid = _optional_text(additional.get("recording_mbid"), max_length=128)
     if recording_mbid:
@@ -97,22 +188,41 @@ def _track_identity(artist: str, title: str, additional: dict[str, Any]) -> str:
     return f"listenbrainz:{digest[:32]}"
 
 
-def _submitted_artists(additional: dict[str, Any]) -> list[dict]:
+def _submitted_artists(
+    metadata: dict[str, Any],
+    additional: dict[str, Any],
+) -> list[dict]:
     names = additional.get("artist_names")
-    if not isinstance(names, list):
-        return []
-    mbids = additional.get("artist_mbids")
-    # Pair before filtering so an invalid name cannot shift the remaining IDs.
-    paired = isinstance(mbids, list) and len(mbids) == len(names)
-    return normalize_artists([
-        {"name": name, "id": mbids[index] if paired else None}
-        for index, name in enumerate(names[:64])
-    ])
+    if isinstance(names, list):
+        mbids = additional.get("artist_mbids")
+        # Pair before filtering so an invalid name cannot shift the remaining IDs.
+        paired = isinstance(mbids, list) and len(mbids) == len(names)
+        from_names = normalize_artists([
+            {"name": name, "id": mbids[index] if paired else None}
+            for index, name in enumerate(names[:64])
+        ])
+        if from_names:
+            return from_names
+
+    mbid_mapping = metadata.get("mbid_mapping")
+    if isinstance(mbid_mapping, dict):
+        mapped = mbid_mapping.get("artists")
+        if isinstance(mapped, list):
+            return normalize_artists([
+                {
+                    "name": entry.get("artist_credit_name") or entry.get("name"),
+                    "id": entry.get("artist_mbid") or entry.get("id"),
+                }
+                for entry in mapped[:64]
+                if isinstance(entry, dict)
+            ])
+    return []
 
 
 def _event_key(
     *,
     config: ListenBrainzIngestConfig,
+    username: str,
     listened_at: int,
     artist: str,
     title: str,
@@ -124,7 +234,7 @@ def _event_key(
         (
             "listenbrainz-v1",
             config.source_id,
-            config.username.casefold(),
+            username.casefold(),
             str(listened_at),
             artist.casefold(),
             title.casefold(),
@@ -149,6 +259,7 @@ def _parse_event(
         raise ValueError("listened_at must be an integer Unix timestamp")
     if not LISTENBRAINZ_MIN_TIMESTAMP <= listened_at <= now_epoch + 86_400:
         raise ValueError("listened_at is outside the supported timestamp range")
+    username = _resolve_event_username(item, config)
     metadata = item.get("track_metadata")
     if not isinstance(metadata, dict):
         raise ValueError("track_metadata must be an object")
@@ -163,18 +274,22 @@ def _parse_event(
         max_length=256,
     )
     artist_mbids = additional.get("artist_mbids")
-    artists = _submitted_artists(additional)
+    artists = _submitted_artists(metadata, additional)
     artist_id = None
     if isinstance(artist_mbids, list) and len(artist_mbids) == 1 and len(artists) <= 1:
         artist_id = _optional_text(artist_mbids[0], max_length=128)
+    if artist_id is None and len(artists) == 1:
+        artist_id = artists[0].get("id")
     track_id = _track_identity(artist, title, additional)
     album_id = _optional_text(additional.get("release_mbid"), max_length=128)
+    duration_sec = _parse_duration_sec(additional)
     played_at = datetime.fromtimestamp(listened_at, tz=timezone.utc).isoformat(
         timespec="seconds"
     )
     return {
         "external_event_key": _event_key(
             config=config,
+            username=username,
             listened_at=listened_at,
             artist=artist,
             title=title,
@@ -183,7 +298,7 @@ def _parse_event(
             album_id=album_id,
         ),
         "played_at": played_at,
-        "username": config.username,
+        "username": username,
         "client_name": client_name,
         "track_id": track_id,
         "title": title,
@@ -192,11 +307,9 @@ def _parse_event(
         "artists": artists or None,
         "album": album,
         "album_id": album_id,
-        # ListenBrainz confirms a play, not its actual listened duration or
-        # transcoding mode. Keeping these NULL prevents false precision.
         "is_transcoding": None,
-        "listen_duration_sec": None,
-        "duration_confidence": "unknown",
+        "listen_duration_sec": duration_sec,
+        "duration_confidence": "reported" if duration_sec is not None else "unknown",
         "source": "listenbrainz",
         "source_id": config.source_id,
         "source_name": config.source_name,
@@ -223,18 +336,44 @@ def parse_submission(
         raise ValueError(f"payload must contain at most {LISTENBRAINZ_MAX_LISTENS} listens")
     if listen_type in {"single", "playing_now"} and len(listens) != 1:
         raise ValueError(f"{listen_type} payload must contain exactly one listen")
+    moment = now or datetime.now(timezone.utc)
     if listen_type == "playing_now":
         item = listens[0]
         if not isinstance(item, dict) or not isinstance(item.get("track_metadata"), dict):
             raise ValueError("playing_now track_metadata must be an object")
         if "listened_at" in item:
             raise ValueError("playing_now must not include listened_at")
+        username = _resolve_event_username(item, config)
         metadata = item["track_metadata"]
-        _required_text(metadata.get("artist_name"), "artist_name")
-        _required_text(metadata.get("track_name"), "track_name")
-        return ParsedSubmission(listen_type="playing_now", events=())
+        artist = _required_text(metadata.get("artist_name"), "artist_name")
+        title = _required_text(metadata.get("track_name"), "track_name")
+        album = _optional_text(metadata.get("release_name"))
+        additional = metadata.get("additional_info") or {}
+        if not isinstance(additional, dict):
+            raise ValueError("additional_info must be an object")
+        client_name = _optional_text(
+            additional.get("media_player") or additional.get("submission_client"),
+            max_length=256,
+        )
+        track_id = _track_identity(artist, title, additional)
+        duration_sec = _parse_duration_sec(additional)
+        return ParsedSubmission(
+            listen_type="playing_now",
+            events=(),
+            playing_now={
+                "username": username,
+                "title": title,
+                "artist": artist,
+                "album": album,
+                "client_name": client_name,
+                "track_id": track_id,
+                "source_id": config.source_id,
+                "source_name": config.source_name,
+                "duration_sec": duration_sec,
+                "first_seen_at": moment,
+            },
+        )
 
-    moment = now or datetime.now(timezone.utc)
     now_epoch = int(moment.timestamp())
     return ParsedSubmission(
         listen_type=listen_type,

@@ -300,3 +300,35 @@ async def test_review_preserves_recorded_album_source(seeded_db, isolated_db, se
     assert review["top_albums"]
     assert all(entry["source_id"] == "legacy" for entry in review["top_albums"])
     assert all(entry["album_id"] is None for entry in review["top_albums"])
+
+
+@pytest.mark.asyncio
+async def test_review_uses_one_read_snapshot_records_timing_and_validates_metric(
+    seeded_db, isolated_db, monkeypatch
+):
+    import src.review_queries as review_module
+    import src.sqlite as sqlite_module
+    from src.runtime_state import RuntimeState
+
+    state = RuntimeState()
+    monkeypatch.setattr(review_module, "runtime_state", state)
+    connect_calls = 0
+    original_connect = sqlite_module.aiosqlite.connect
+
+    def counting_connect(*args, **kwargs):
+        nonlocal connect_calls
+        connect_calls += 1
+        return original_connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite_module.aiosqlite, "connect", counting_connect)
+    review = await get_review_summary(seeded_db, "UTC", db_path=isolated_db)
+    assert connect_calls == 1
+    assert review["total_plays"] == 4
+    assert state.stats_query_timings["review"].count == 1
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        bad_metric = await client.get(
+            "/api/stats/review",
+            params={"year": seeded_db, "metric": "invalid"},
+        )
+    assert bad_metric.status_code == 422

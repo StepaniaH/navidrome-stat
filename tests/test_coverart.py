@@ -243,10 +243,81 @@ async def test_cover_art_endpoint_serves_cached_bytes(isolated_db, monkeypatch):
     )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         response = await ac.get("/api/coverart", params={"source_id": "s1", "id": "al-9"})
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("image/png")
+        assert "private" in response.headers["cache-control"]
+        assert "max-age=86400" in response.headers["cache-control"]
+        etag = response.headers["etag"]
+        assert etag
+        not_modified = await ac.get(
+            "/api/coverart",
+            params={"source_id": "s1", "id": "al-9"},
+            headers={"If-None-Match": etag},
+        )
+        assert not_modified.status_code == 304
+        assert not_modified.headers["etag"] == etag
+        assert not_modified.content == b""
+
+
+@pytest.mark.asyncio
+async def test_cover_art_endpoint_falls_back_to_album_search_when_id_misses(
+    isolated_db, monkeypatch
+):
+    await init_db(isolated_db)
+    import src.routes.stats as stats_routes
+
+    monkeypatch.setattr(stats_routes.cover_art_service, "load", AsyncMock(return_value=None))
+    load_album = AsyncMock(return_value=(b"\x89PNG album-fallback", "image/png"))
+    monkeypatch.setattr(stats_routes.cover_art_service, "load_album", load_album)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        response = await ac.get(
+            "/api/coverart",
+            params={
+                "source_id": "s1",
+                "id": "mbid-miss",
+                "album": "Live in Japan",
+                "artist": "George Harrison",
+            },
+        )
     assert response.status_code == 200
-    assert response.headers["content-type"].startswith("image/png")
-    assert "private" in response.headers["cache-control"]
-    assert "max-age=2592000" in response.headers["cache-control"]
+    assert response.content == b"\x89PNG album-fallback"
+    load_album.assert_awaited_once_with("s1", "Live in Japan", "George Harrison", 300)
+
+
+@pytest.mark.asyncio
+async def test_cover_art_service_pools_clients_and_replaces_on_credential_change(
+    tmp_path, client_factory, monkeypatch
+):
+    import src.coverart as coverart_module
+
+    creds = {"url": "http://navidrome.example.invalid", "user": "u1", "password": "p1"}
+
+    async def dynamic_credentials(_source_id):
+        return dict(creds)
+
+    monkeypatch.setattr(coverart_module, "credentials_for_source", dynamic_credentials)
+    clients = []
+
+    def make_client(**kwargs):
+        c = AsyncMock()
+        c.get_cover_art = AsyncMock(return_value=(b"\xff\xd8\xff\xe0fakejpeg", "image/jpeg"))
+        c.close = AsyncMock()
+        clients.append((kwargs, c))
+        return c
+
+    service = CoverArtService(cache_dir=tmp_path, client_factory=make_client)
+    assert await service.load("src-1", "a", 300) is not None
+    assert await service.load("src-1", "b", 300) is not None
+    assert len(clients) == 1
+    clients[0][1].close.assert_not_awaited()
+
+    creds["password"] = "p2"
+    assert await service.load("src-1", "c", 300) is not None
+    assert len(clients) == 2
+    clients[0][1].close.assert_awaited_once()
+
+    await service.aclose()
+    clients[1][1].close.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -53,7 +53,7 @@ def test_schema_migration_is_idempotent(db_path):
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
     cursor.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'")
-    assert cursor.fetchone()[0] == "14"
+    assert cursor.fetchone()[0] == "15"
     cursor.execute("SELECT value FROM schema_meta WHERE key = 'retention_days'")
     assert cursor.fetchone()[0] == "permanent"
     cursor.execute("PRAGMA index_list(play_history)")
@@ -62,6 +62,11 @@ def test_schema_migration_is_idempotent(db_path):
     attempt_index_names = {row[1] for row in cursor.fetchall()}
     conn.close()
 
+    assert "idx_play_history_source_id" not in index_names
+    assert "idx_play_history_source_artist_epoch" in index_names
+    assert "idx_play_history_source_album_id_epoch" in index_names
+    assert "idx_play_history_source_track_id_epoch" in index_names
+    assert "idx_play_history_client_epoch" in index_names
     assert "idx_play_history_user_track" in index_names
     assert "idx_play_history_played_at" in index_names
     assert "idx_play_history_played_at_epoch" in index_names

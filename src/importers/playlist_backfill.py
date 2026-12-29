@@ -67,12 +67,20 @@ async def run_backfill(
     source_name: str,
     username: str,
     earliest_poller_played_at: str | None = None,
+    artist_resolver=None,
 ) -> dict[str, int]:
     """Sync once against the configured playlist and write through ``record``."""
     envelope = await client.get_playlist(playlist_id)
     cutoff = compute_cutoff(earliest_poller_played_at)
+    entries = _playlist_entries(envelope)
+    if artist_resolver is not None and entries:
+        entries = await artist_resolver.enrich_entries(
+            entries,
+            require_player_id=False,
+            max_lookups=256,
+        )
     events, skipped = normalize_playlist_entries(
-        _playlist_entries(envelope),
+        entries,
         source_id=source_id,
         source_name=source_name,
         username=username,

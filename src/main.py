@@ -25,6 +25,7 @@ from src.auth import (
     validate_auth_configuration,
 )
 from src.config import env_flag
+from src.coverart import cover_art_service
 from src.database import init_db
 from src.instance_lock import database_instance_lock
 from src.listenbrainz_ingest import load_ingest_config
@@ -78,6 +79,7 @@ async def lifespan(app: FastAPI):
                     await collectors.collector_manager.stop_all()
                 finally:
                     runtime_state.polling_task = None
+                    await cover_art_service.aclose()
 
 
 app = FastAPI(

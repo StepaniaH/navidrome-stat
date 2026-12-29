@@ -10,6 +10,7 @@ import asyncio
 import logging
 import threading
 
+from src.artist_metadata import ArtistMetadataResolver
 from src.config import env_int
 from src.importers.playlist_backfill import run_backfill
 
@@ -87,6 +88,7 @@ class BackfillRunner:
             async with self._lock_for(source_id):
                 earliest = await self._earliest_lookup(source_id, username)
                 try:
+                    resolver = ArtistMetadataResolver(client)
                     result = await run_backfill(
                         client,
                         playlist_id=playlist_id,
@@ -95,6 +97,7 @@ class BackfillRunner:
                         source_name=server.get("display_name", ""),
                         username=username,
                         earliest_poller_played_at=earliest,
+                        artist_resolver=resolver,
                     )
                 except Exception:
                     self._state.record_backfill_error(source_id)

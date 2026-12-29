@@ -7,16 +7,27 @@ and timestamps reconcile to the latest known value.
 """
 
 import uuid
+from datetime import timezone
 
 from src import config
 from src.artist_credits import encode_artists
 from src.privacy_markers import event_is_after_cutoff, get_user_deletion_cutoff
 from src.schema import LEGACY_SOURCE_ID, LEGACY_SOURCE_NAME
 from src.sqlite import connect_db
+from src.windows import _played_at_to_local_datetime, _utc_epoch, utc_instant
 
 
 def _path(db_path: str | None = None) -> str:
     return config.DATABASE_PATH if db_path is None else db_path
+
+
+def _played_at_epoch(played_at: str | None) -> int | None:
+    if not played_at or not isinstance(played_at, str):
+        return None
+    dt = _played_at_to_local_datetime(played_at, timezone.utc)
+    if dt is None:
+        return None
+    return _utc_epoch(utc_instant(dt))
 
 
 async def save_play_session(session: dict, db_path: str | None = None):
@@ -25,15 +36,18 @@ async def save_play_session(session: dict, db_path: str | None = None):
     Checkpoint retries and final updates reuse the ID to avoid duplicate rows.
     """
     path = _path(db_path)
+    played_at = session.get("last_seen_at")
+    played_at_epoch = _played_at_epoch(played_at)
     async with connect_db(path) as db:
         columns = (
-            "played_at, username, client_name, track_id, title, artist, artist_id, "
-            "album, album_id, is_transcoding, listen_duration_sec, source, source_id, "
-            "source_name, session_id, duration_confidence, finalized, finalized_at, "
-            "checkpointed_at, record_id, artists"
+            "played_at, played_at_epoch, username, client_name, track_id, title, artist, "
+            "artist_id, album, album_id, is_transcoding, listen_duration_sec, source, "
+            "source_id, source_name, session_id, duration_confidence, finalized, "
+            "finalized_at, checkpointed_at, record_id, artists"
         )
         values = (
-            session.get("last_seen_at"),
+            played_at,
+            played_at_epoch,
             session.get("username"),
             session.get("client_name"),
             session.get("track_id"),
@@ -51,7 +65,7 @@ async def save_play_session(session: dict, db_path: str | None = None):
             session.get("duration_confidence", "estimated"),
             int(bool(session.get("finalized", False))),
             session.get("finalized_at"),
-            session.get("checkpointed_at", session.get("last_seen_at")),
+            session.get("checkpointed_at", played_at),
             session.get("record_id") or uuid.uuid4().hex,
             encode_artists(session.get("artists")),
         )
@@ -59,7 +73,7 @@ async def save_play_session(session: dict, db_path: str | None = None):
             await db.execute(
                 f"""
                 INSERT INTO play_history ({columns})
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(session_id) WHERE session_id IS NOT NULL DO UPDATE SET
                     played_at=CASE
                         WHEN play_history.played_at IS NULL THEN excluded.played_at
@@ -68,6 +82,14 @@ async def save_play_session(session: dict, db_path: str | None = None):
                             >= julianday(play_history.played_at)
                             THEN excluded.played_at
                         ELSE play_history.played_at
+                    END,
+                    played_at_epoch=CASE
+                        WHEN play_history.played_at IS NULL THEN excluded.played_at_epoch
+                        WHEN excluded.played_at IS NULL THEN play_history.played_at_epoch
+                        WHEN julianday(excluded.played_at)
+                            >= julianday(play_history.played_at)
+                            THEN excluded.played_at_epoch
+                        ELSE play_history.played_at_epoch
                     END,
                     username=excluded.username,
                     client_name=excluded.client_name,
@@ -130,7 +152,7 @@ async def save_play_session(session: dict, db_path: str | None = None):
             await db.execute(
                 f"""
                 INSERT INTO play_history ({columns})
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 values,
             )
@@ -147,9 +169,9 @@ async def save_imported_events(events: list[dict], db_path: str | None = None) -
         return 0
     path = _path(db_path)
     columns = (
-        "played_at, username, client_name, track_id, title, artist, artist_id, "
-        "album, album_id, is_transcoding, listen_duration_sec, source, source_id, "
-        "source_name, duration_confidence, external_event_key, record_id, artists"
+        "played_at, played_at_epoch, username, client_name, track_id, title, artist, "
+        "artist_id, album, album_id, is_transcoding, listen_duration_sec, source, "
+        "source_id, source_name, duration_confidence, external_event_key, record_id, artists"
     )
     inserted = 0
     async with connect_db(path) as db:
@@ -168,15 +190,17 @@ async def save_imported_events(events: list[dict], db_path: str | None = None) -
                         event.get("played_at"), cutoff
                     ):
                         continue
+                played_at = event.get("played_at")
                 cursor = await db.execute(
                     f"""
                     INSERT INTO play_history ({columns})
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(external_event_key) WHERE external_event_key IS NOT NULL
                     DO NOTHING
                     """,
                     (
-                        event.get("played_at"),
+                        played_at,
+                        _played_at_epoch(played_at),
                         event.get("username"),
                         event.get("client_name"),
                         event.get("track_id"),
@@ -211,22 +235,25 @@ async def save_imported_events(events: list[dict], db_path: str | None = None) -
 async def save_play_attempt(attempt: dict, db_path: str | None = None):
     """Save a below-threshold playback attempt without counting it as a play."""
     path = _path(db_path)
+    played_at = attempt.get("last_seen_at")
+    played_at_epoch = _played_at_epoch(played_at)
     async with connect_db(path) as db:
         await db.execute("""
             INSERT INTO play_attempts (
-                played_at, username, client_name, track_id, title, artist,
+                played_at, played_at_epoch, username, client_name, track_id, title, artist,
                 album, album_id, is_transcoding, duration_sec, outcome, source_id,
                 source_name, attempt_id, duration_confidence, artist_id, record_id, artists
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(attempt_id) WHERE attempt_id IS NOT NULL DO UPDATE SET
                 played_at=excluded.played_at,
+                played_at_epoch=excluded.played_at_epoch,
                 duration_sec=excluded.duration_sec,
                 artist_id=excluded.artist_id,
                 artists=COALESCE(excluded.artists, play_attempts.artists),
                 album_id=excluded.album_id,
                 duration_confidence=excluded.duration_confidence
         """, (
-            attempt.get("last_seen_at"), attempt.get("username"),
+            played_at, played_at_epoch, attempt.get("username"),
             attempt.get("client_name"), attempt.get("track_id"),
             attempt.get("title"), attempt.get("artist"), attempt.get("album"),
             attempt.get("album_id"), attempt.get("is_transcoding"),

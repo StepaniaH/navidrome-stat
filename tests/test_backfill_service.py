@@ -219,3 +219,33 @@ async def test_earliest_poller_lookup_scopes_source_and_username(isolated_db):
 
     earliest = await get_earliest_poller_played_at("srv-x", "alice")
     assert earliest.startswith("2024-05-01")
+
+
+async def test_backfill_enriches_multi_artist_credits_via_get_song(isolated_db):
+    from src.stats_query_rankings import get_top_artists
+
+    await init_db()
+
+    class MultiArtistClient(FakeClient):
+        async def get_song(self, song_id):
+            return {
+                "subsonic-response": {
+                    "status": "ok",
+                    "song": {
+                        "id": song_id,
+                        "artists": [
+                            {"name": "Alpha", "id": "ar-a"},
+                            {"name": "Beta", "id": "ar-b"},
+                        ],
+                    },
+                }
+            }
+
+    try:
+        runner = backfill_module.BackfillRunner(client_factory=lambda **_: MultiArtistClient())
+        result = await runner.run_once(server_config())
+        assert result == {"imported": 2, "skipped": 0}
+        artists = await get_top_artists(db_path=isolated_db, artist_mode="separate")
+        assert {(a["artist"], a["count"]) for a in artists} == {("Alpha", 2), ("Beta", 2)}
+    finally:
+        runtime_state.reset()

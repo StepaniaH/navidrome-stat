@@ -16,6 +16,7 @@ from src.stats_queries import (
     get_time_bucket_stats,
     get_top_albums,
     get_top_artists,
+    get_top_tracks,
     get_transcoding_stats,
 )
 from src.stats_query_entities import EntityIdentity, get_entity_detail
@@ -102,6 +103,15 @@ class StatsReadRepository:
                     **query_scope,
                 ),
             )
+            top_tracks = await self._timed(
+                "top_tracks",
+                get_top_tracks(
+                    limit=TOP_LIMIT_DEFAULT,
+                    metric=scope.metric,
+                    db_path=path,
+                    **query_scope,
+                ),
+            )
 
         return {
             "summary": summary,
@@ -113,6 +123,7 @@ class StatsReadRepository:
             "available_servers": available_servers,
             "top_artists": top_artists,
             "top_albums": top_albums,
+            "top_tracks": top_tracks,
         }
 
     async def entity_detail(

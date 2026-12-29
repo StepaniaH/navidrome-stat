@@ -49,6 +49,7 @@ from src.stats_queries import (  # noqa: F401
     get_time_bucket_stats,
     get_top_albums,
     get_top_artists,
+    get_top_tracks,
     get_transcoding_stats,
     get_weekday_hour_stats,
     list_usernames,

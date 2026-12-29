@@ -21,6 +21,7 @@ from src.dashboard_cache import DashboardSnapshotCache  # noqa: E402
 from src.database import (  # noqa: E402
     get_data_relations,
     get_playback_history,
+    get_review_summary,
     get_summary,
     get_time_bucket_stats,
     init_db,
@@ -235,6 +236,55 @@ async def benchmark_size(rows: int, write_samples: int = 0) -> dict[str, object]
                 )
             ),
         }
+        relation_scope_prague = StatsScope.create(
+            days=0,
+            timezone_name="Europe/Prague",
+            metric="plays",
+            **window,
+        )
+        timezone_scenarios = {
+            "time_buckets_prague": await measure(
+                lambda: get_time_bucket_stats(
+                    days=0, timezone_name="Europe/Prague", db_path=db_path
+                )
+            ),
+            "time_buckets_kathmandu": await measure(
+                lambda: get_time_bucket_stats(
+                    days=0, timezone_name="Asia/Kathmandu", db_path=db_path
+                )
+            ),
+            "summary_prague": await measure(
+                lambda: get_summary(
+                    days=0,
+                    timezone_name="Europe/Prague",
+                    source_id="synthetic-source-0",
+                    username="synthetic-user-0",
+                    db_path=db_path,
+                    **window,
+                )
+            ),
+            "relations_artist_prague": await measure(
+                lambda: get_data_relations(
+                    relation_scope_prague,
+                    "artist",
+                    db_path=db_path,
+                )
+            ),
+            "relations_album_prague": await measure(
+                lambda: get_data_relations(
+                    relation_scope_prague,
+                    "album",
+                    db_path=db_path,
+                )
+            ),
+            "review_prague": await measure(
+                lambda: get_review_summary(
+                    2024,
+                    timezone_name="Europe/Prague",
+                    db_path=db_path,
+                )
+            ),
+        }
         filtered_scope = StatsScope.create(
             days=0, timezone_name="UTC", source_id="synthetic-source-0",
             username="synthetic-user-0", **window,
@@ -245,6 +295,9 @@ async def benchmark_size(rows: int, write_samples: int = 0) -> dict[str, object]
             "rows": rows,
             "seed_ms": round(seed_ms, 2),
             "queries_ms": {name: round(value, 2) for name, value in scenarios.items()},
+            "timezone_queries_ms": {
+                name: round(value, 2) for name, value in timezone_scenarios.items()
+            },
             "query_plan": filtered_history_plan(db_path),
         }
 
@@ -256,9 +309,13 @@ async def run(sizes: list[int], max_query_ms: float | None = None, write_samples
         if not result["query_plan"]["uses_expected_index"]:
             failures.append(f"{result['rows']} rows: filtered history index not used")
         if max_query_ms is not None:
+            all_timings = {
+                **result["queries_ms"],
+                **result.get("timezone_queries_ms", {}),
+            }
             failures.extend(
                 f"{result['rows']} rows: {name} took {elapsed} ms (budget {max_query_ms} ms)"
-                for name, elapsed in result["queries_ms"].items()
+                for name, elapsed in all_timings.items()
                 if elapsed > max_query_ms
             )
     return {
@@ -273,7 +330,11 @@ async def run(sizes: list[int], max_query_ms: float | None = None, write_samples
 def print_human(report: dict[str, object]) -> None:
     for result in report["results"]:
         timings = " ".join(
-            f"{name}_ms={elapsed:.2f}" for name, elapsed in result["queries_ms"].items()
+            f"{name}_ms={elapsed:.2f}"
+            for name, elapsed in {
+                **result["queries_ms"],
+                **result.get("timezone_queries_ms", {}),
+            }.items()
         )
         print(
             f"rows={result['rows']} seed_ms={result['seed_ms']:.2f} "

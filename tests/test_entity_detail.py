@@ -566,7 +566,7 @@ async def test_entity_detail_api_rejects_unknown_entity_type():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(
             "/api/stats/entity-detail",
-            params={"entity_type": "track", "name": "Song"},
+            params={"entity_type": "playlist", "name": "Song"},
         )
 
     assert response.status_code == 422
@@ -593,3 +593,46 @@ async def test_entity_detail_api_requires_stable_album_source_identity():
 
     assert response.status_code == 422
     assert response.json()["detail"] == "source_id is required for album details"
+
+
+def test_legacy_track_detail_matches_null_track_id_without_merging_identified_rows(db_path):
+    asyncio.run(init_db(db_path))
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    _save(db_path, {
+        **_play(
+            now,
+            track_id="",
+            title="Legacy Waltz",
+            artist="Composer A",
+            album="Archive Vol 1",
+            album_id="alb-legacy",
+            duration=180,
+        ),
+        "track_id": None,
+    })
+    _save(db_path, _play(
+        now + timedelta(seconds=1),
+        track_id="id-123",
+        title="Legacy Waltz",
+        artist="Composer A",
+        album="Archive Vol 1",
+        album_id="alb-modern",
+        duration=200,
+    ))
+
+    detail = asyncio.run(get_entity_detail(
+        StatsScope.create(days=0, timezone_name="UTC", metric="plays"),
+        EntityIdentity.create(
+            entity_type="track",
+            name="Legacy Waltz",
+            source_id="source-a",
+            artist="Composer A",
+        ),
+        db_path=db_path,
+    ))
+
+    assert detail["total_plays"] == 1
+    assert detail["total_listen_sec"] == 180
+    assert detail["album"] == "Archive Vol 1"
+    assert detail["album_id"] == "alb-legacy"
+    assert detail["cover_art_id"] == "alb-legacy"

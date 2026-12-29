@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Awaitable, Callable
 
 from src.config import env_int
@@ -214,6 +214,7 @@ class PlaybackSessionTracker:
             "last_active_at": current_time,
             "active_duration_sec": 0.0,
             "last_position_ms": position_ms,
+            "track_duration_sec": entry.duration_sec,
             "duration_confidence": (
                 "reported"
                 if self._has_playback_report(entry) and position_ms is not None
@@ -330,6 +331,45 @@ class PlaybackSessionTracker:
             session["duration_confidence"] = "estimated"
         return wall_delta
 
+    def _is_repeat_wrap_around(
+        self,
+        session: PlaybackSession,
+        entry: PlaybackObservation,
+        current_time: datetime,
+    ) -> tuple[bool, float, float]:
+        """Detect a single-track repeat loop wrapping back near track start."""
+        if not self.supports_playback_report:
+            return False, 0.0, 0.0
+        previous_position = session.get("last_position_ms")
+        current_position = self._position_ms(entry)
+        if previous_position is None or current_position is None:
+            return False, 0.0, 0.0
+        wall_delta = (current_time - session["last_active_at"]).total_seconds()
+        if wall_delta <= 0 or wall_delta > self.stale_threshold_sec:
+            return False, 0.0, 0.0
+        if session.get("active_duration_sec", 0.0) < self.play_threshold_sec:
+            return False, 0.0, 0.0
+        min_drop_ms = max(self.play_threshold_sec * 1000, 30_000)
+        if previous_position - current_position < min_drop_ms:
+            return False, 0.0, 0.0
+        if current_position > 25_000:
+            return False, 0.0, 0.0
+        track_duration_sec = entry.duration_sec or session.get("track_duration_sec")
+        if (
+            track_duration_sec is not None
+            and track_duration_sec >= 45
+            and previous_position < track_duration_sec * 500
+        ):
+            return False, 0.0, 0.0
+        head_sec = min(current_position / 1000, wall_delta)
+        remaining_before_wrap = (
+            max(0.0, (track_duration_sec * 1000 - previous_position) / 1000)
+            if track_duration_sec
+            else 0.0
+        )
+        tail_sec = min(remaining_before_wrap, max(0.0, wall_delta - current_position / 1000))
+        return True, tail_sec, head_sec
+
     async def process_poll(self, entries, current_time: datetime) -> None:
         # Paused players stay out of this set so repeated pause polls still expire.
         actively_seen_player_ids: set[str] = set()
@@ -381,19 +421,40 @@ class PlaybackSessionTracker:
             if player_id in self._sessions:
                 if self._sessions[player_id]["track_id"] == track_id:
                     session = self._sessions[player_id]
+                    if entry.duration_sec is not None and session.get("track_duration_sec") is None:
+                        session["track_duration_sec"] = entry.duration_sec
                     if session.get("paused"):
                         # Resume from this timestamp so the idle gap is excluded.
                         session["last_active_at"] = current_time
                         session["last_position_ms"] = self._position_ms(entry)
                         session["paused"] = False
+                        session["last_seen_at"] = current_time
+                        await self._maybe_commit_active_session(player_id)
                     else:
-                        delta = self._active_delta(session, entry, current_time)
-                        if delta > 0:
-                            session["active_duration_sec"] += delta
-                        session["last_active_at"] = current_time
-                        session["last_position_ms"] = self._position_ms(entry)
-                    session["last_seen_at"] = current_time
-                    await self._maybe_commit_active_session(player_id)
+                        wrapped, tail_sec, head_sec = self._is_repeat_wrap_around(
+                            session, entry, current_time
+                        )
+                        if wrapped:
+                            if tail_sec > 0:
+                                session["active_duration_sec"] += tail_sec
+                                session["last_active_at"] = min(
+                                    current_time,
+                                    session["last_active_at"] + timedelta(seconds=tail_sec),
+                                )
+                            await self.finalize_session(player_id)
+                            new_session = self._session_from_entry(entry, current_time)
+                            if head_sec > 0:
+                                new_session["active_duration_sec"] = head_sec
+                            self._sessions[player_id] = new_session
+                            await self._maybe_commit_active_session(player_id)
+                        else:
+                            delta = self._active_delta(session, entry, current_time)
+                            if delta > 0:
+                                session["active_duration_sec"] += delta
+                            session["last_active_at"] = current_time
+                            session["last_position_ms"] = self._position_ms(entry)
+                            session["last_seen_at"] = current_time
+                            await self._maybe_commit_active_session(player_id)
                 else:
                     self._mark_unobserved_gap(self._sessions[player_id], current_time)
                     await self.finalize_session(player_id)

@@ -100,6 +100,7 @@ async def test_dashboard_records_each_fixed_query_timing(tmp_path, monkeypatch):
         "available_servers",
         "top_artists",
         "top_albums",
+        "top_tracks",
     }
     assert all(timing.count == 1 for timing in state.stats_query_timings.values())
 

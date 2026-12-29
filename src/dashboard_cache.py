@@ -6,9 +6,24 @@ import asyncio
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from typing import Any
 
 from src.runtime_state import runtime_state
+from src.windows import _played_at_to_local_datetime
+
+
+def _extract_event_year(played_at: str | datetime | None) -> int | None:
+    if played_at is None:
+        return None
+    if isinstance(played_at, datetime):
+        if played_at.tzinfo is None:
+            return played_at.year
+        return played_at.astimezone(timezone.utc).year
+    if isinstance(played_at, str):
+        parsed = _played_at_to_local_datetime(played_at, timezone.utc)
+        return parsed.year if parsed is not None else None
+    return None
 
 
 class DashboardSnapshotCache:
@@ -22,6 +37,17 @@ class DashboardSnapshotCache:
         ] = {}
         self._generation = 0
         self._lock = asyncio.Lock()
+
+    @staticmethod
+    def _should_evict_for_play(key: tuple, event_year: int | None) -> bool:
+        if not key:
+            return True
+        if key[0] == "review":
+            if event_year is None or len(key) < 2 or not isinstance(key[1], int):
+                return True
+            entry_year = key[1]
+            return entry_year >= event_year or abs(entry_year - event_year) <= 1
+        return True
 
     async def get_or_create(
         self,
@@ -60,12 +86,31 @@ class DashboardSnapshotCache:
         async with self._lock:
             if self._inflight.get(key) == (task, generation):
                 self._inflight.pop(key, None)
-            if generation == self._generation:
-                self._entries[key] = (time.monotonic() + self.ttl_sec, value)
-                self._entries.move_to_end(key)
-                while len(self._entries) > self.max_entries:
-                    self._entries.popitem(last=False)
+                if generation == self._generation:
+                    self._entries[key] = (time.monotonic() + self.ttl_sec, value)
+                    self._entries.move_to_end(key)
+                    while len(self._entries) > self.max_entries:
+                        self._entries.popitem(last=False)
         return value
+
+    async def invalidate_for_play(
+        self,
+        played_at: str | datetime | None = None,
+    ) -> None:
+        event_year = _extract_event_year(played_at)
+        async with self._lock:
+            for key in [
+                existing
+                for existing in self._entries
+                if self._should_evict_for_play(existing, event_year)
+            ]:
+                self._entries.pop(key, None)
+            for key in [
+                existing
+                for existing in self._inflight
+                if self._should_evict_for_play(existing, event_year)
+            ]:
+                self._inflight.pop(key, None)
 
     async def invalidate(self) -> None:
         async with self._lock:

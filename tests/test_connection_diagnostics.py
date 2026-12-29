@@ -85,8 +85,8 @@ async def test_aggregate_diagnostics_reports_first_run_without_configuration():
             AsyncMock(return_value={"url": None, "user": None, "password": None}),
         ):
             with patch(
-                "src.connection_diagnostics.get_storage_stats",
-                AsyncMock(return_value={"history_records": 0}),
+                "src.connection_diagnostics._history_record_count",
+                AsyncMock(return_value=0),
             ):
                 result = await build_connection_diagnostics()
 
@@ -113,8 +113,8 @@ async def test_aggregate_diagnostics_reports_auth_failure_and_retry():
             AsyncMock(return_value=[{"id": source_id, "enabled": True}]),
         ):
             with patch(
-                "src.connection_diagnostics.get_storage_stats",
-                AsyncMock(return_value={"history_records": 12}),
+                "src.connection_diagnostics._history_record_count",
+                AsyncMock(return_value=12),
             ):
                 result = await build_connection_diagnostics()
     finally:

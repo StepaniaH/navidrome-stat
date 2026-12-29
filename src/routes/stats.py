@@ -1,10 +1,11 @@
 """Statistics API endpoints."""
 
+import hashlib
 import logging
 from datetime import date, datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from src import config
@@ -23,6 +24,7 @@ from src.database import (
     get_summary,
     get_top_albums,
     get_top_artists,
+    get_top_tracks,
     get_transcoding_stats,
     get_weekday_hour_stats,
     list_usernames,
@@ -65,6 +67,7 @@ from src.schemas import (
     SummaryStat,
     TopAlbumItem,
     TopArtistItem,
+    TopTrackItem,
     TranscodingStat,
     UsersResponse,
     WeekdayHourStat,
@@ -171,11 +174,32 @@ async def api_stat_users(
     return await _query_stats(fetch)
 
 
+def _cover_art_response(
+    request: Request,
+    data: bytes,
+    content_type: str,
+) -> Response:
+    etag = f'"{hashlib.sha256(data).hexdigest()[:32]}"'
+    headers = {
+        "Cache-Control": "private, max-age=86400",
+        "ETag": etag,
+    }
+    if_none_match = request.headers.get("if-none-match")
+    if if_none_match:
+        candidates = [part.strip() for part in if_none_match.split(",")]
+        if "*" in candidates or etag in candidates or f"W/{etag}" in candidates:
+            return Response(status_code=304, headers=headers)
+    return Response(content=data, media_type=content_type, headers=headers)
+
+
 @router.get("/api/coverart")
 async def api_cover_art(
+    request: Request,
     source_id: str = Query(min_length=1, max_length=128),
     id: str = Query(min_length=1, max_length=128),
     size: int = Query(default=300, ge=32, le=600),
+    album: str | None = Query(default=None, max_length=512),
+    artist: str | None = Query(default=None, max_length=512),
 ):
     """Proxy one cover art image from the owning Navidrome server."""
     access = current_access_context()
@@ -191,18 +215,17 @@ async def api_cover_art(
         if access.username not in users:
             raise HTTPException(status_code=403, detail="Forbidden")
     result = await cover_art_service.load(source_id, id, size)
+    if result is None and album and album.strip():
+        result = await cover_art_service.load_album(source_id, album.strip(), artist, size)
     if result is None:
         raise HTTPException(status_code=404, detail="Cover art not available")
     data, content_type = result
-    return Response(
-        content=data,
-        media_type=content_type,
-        headers={"Cache-Control": "private, max-age=2592000, immutable"},
-    )
+    return _cover_art_response(request, data, content_type)
 
 
 @router.get("/api/stats/album-cover")
 async def api_album_cover(
+    request: Request,
     source_id: str = Query(min_length=1, max_length=128),
     album: str = Query(min_length=1, max_length=1024),
     artist: str | None = Query(default=None, max_length=1024),
@@ -225,8 +248,7 @@ async def api_album_cover(
     if result is None:
         raise HTTPException(status_code=404, detail="Cover art not available")
     data, content_type = result
-    return Response(content=data, media_type=content_type,
-                    headers={"Cache-Control": "private, max-age=86400"})
+    return _cover_art_response(request, data, content_type)
 
 
 @router.get("/api/stats/collection-status", response_model=CollectionStatus)
@@ -535,9 +557,38 @@ async def api_top_albums(
     )
 
 
+@router.get("/api/stats/top-tracks", response_model=list[TopTrackItem])
+async def api_top_tracks(
+    limit: int = Query(
+        default=TOP_LIMIT_DEFAULT,
+        ge=TOP_LIMIT_MIN,
+        le=TOP_LIMIT_MAX,
+    ),
+    days: int = Query(default=STATS_DAYS_ALL, ge=0, le=STATS_DAYS_MAX),
+    timezone: str = Query(default=TIMEZONE_DEFAULT),
+    metric: str = Query(default=RANKING_METRIC_DEFAULT),
+    source_id: str | None = Query(default=None, min_length=1, max_length=128),
+    username: str | None = Query(default=None, min_length=1, max_length=128),
+):
+    """Return top tracks ranked by plays or listening time."""
+    window = _validate_stats_days(days)
+    tz = _validate_stats_timezone(timezone)
+    m = _validate_ranking_metric(metric)
+    return await _query_stats(
+        lambda: get_top_tracks(
+            limit=limit,
+            days=window,
+            timezone_name=tz,
+            metric=m,
+            **_source_kwargs(source_id),
+            **_user_kwargs(username),
+        )
+    )
+
+
 @router.get("/api/stats/entity-detail", response_model=EntityDetailResponse)
 async def api_entity_detail(
-    entity_type: Literal["artist", "album"] = Query(),
+    entity_type: Literal["artist", "album", "track"] = Query(),
     name: str = Query(min_length=1, max_length=512),
     entity_id: str | None = Query(default=None, min_length=1, max_length=128),
     entity_source_id: str | None = Query(
@@ -699,6 +750,7 @@ async def api_review(
     year: int = Query(default=0, ge=0, le=9999),
     month: int | None = Query(default=None, ge=1, le=12),
     timezone: str = Query(default=TIMEZONE_DEFAULT),
+    metric: str = Query(default=RANKING_METRIC_DEFAULT),
     source_id: str | None = Query(default=None, min_length=1, max_length=128),
     username: str | None = Query(default=None, min_length=1, max_length=128),
     artist_mode: Literal["combined", "separate"] = Query(default="combined"),
@@ -707,6 +759,7 @@ async def api_review(
     from datetime import datetime
 
     tz = _validate_stats_timezone(timezone)
+    m = _validate_ranking_metric(metric)
     if year == 0:
         year = datetime.now(resolve_timezone(tz)).year
     if not 1970 <= year <= 2075:
@@ -719,5 +772,6 @@ async def api_review(
             username=username,
             artist_mode=artist_mode,
             month=month,
+            metric=m,
         )
     )

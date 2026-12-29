@@ -21,6 +21,7 @@ from src.sessions import PlaybackSessionTracker
 
 @pytest.mark.asyncio
 async def test_probe_true_triggers_single_initial_import(monkeypatch, isolated_db):
+    monkeypatch.setenv("SONG_HISTORY_ENABLED", "true")
     await init_db(isolated_db)
     _reset_song_history_import_guard()
     state = RuntimeState()
@@ -86,6 +87,7 @@ async def test_initial_import_runs_once_per_process_per_source(monkeypatch, isol
 
 @pytest.mark.asyncio
 async def test_probe_false_does_not_start_import(monkeypatch, isolated_db):
+    monkeypatch.setenv("SONG_HISTORY_ENABLED", "true")
     await init_db(isolated_db)
     _reset_song_history_import_guard()
     state = RuntimeState()

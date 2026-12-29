@@ -15,7 +15,7 @@ import anyio
 from src.artist_metadata import ArtistMetadataResolver
 from src.client import NavidromeClient
 from src.collector_manager import CollectorManager as BaseCollectorManager
-from src.config import env_int
+from src.config import env_flag, env_int
 from src.connection_diagnostics import classify_connection_exception
 from src.database import (
     LEGACY_SOURCE_ID,
@@ -30,6 +30,7 @@ from src.importers.cursor_store import (
     save_song_history_cursor,
 )
 from src.importers.song_history import run_song_history
+from src.listenbrainz_ingest import playing_now_store
 from src.runtime_state import runtime_state
 from src.sessions import PlaybackPersistenceError, PlaybackSessionTracker
 from src.source_config import has_full_config, resolve_effective_source_config
@@ -177,9 +178,12 @@ def _live_trackers() -> tuple[PlaybackSessionTracker, ...]:
 
 def active_now_playing() -> list[dict]:
     return [
-        session
-        for tracker in _live_trackers()
-        for session in tracker.now_playing()
+        *(
+            session
+            for tracker in _live_trackers()
+            for session in tracker.now_playing()
+        ),
+        *playing_now_store.active(),
     ]
 
 
@@ -189,6 +193,7 @@ def discard_user_sessions(username: str) -> set[str]:
     trackers = (session_tracker, *_runtime_trackers)
     for tracker in dict.fromkeys(trackers):
         discarded.update(tracker.discard_user(username))
+    playing_now_store.clear_user(username)
     return discarded
 
 
@@ -212,14 +217,16 @@ async def polling_loop_for_tracker(client: NavidromeClient, tracker: PlaybackSes
         "OpenSubsonic playback report capability: %s",
         "available" if playback_report else "legacy_fallback",
     )
-    try:
-        song_history = await client.supports_song_history()
-        song_history = song_history is True
-    except Exception:
-        song_history = False
+    song_history = False
+    if env_flag("SONG_HISTORY_ENABLED", default=False):
+        try:
+            song_history = await client.supports_song_history()
+            song_history = song_history is True
+        except Exception:
+            song_history = False
+        if song_history:
+            logger.info("OpenSubsonic getSongHistory endpoint: available")
     runtime_state.set_song_history(tracker.source_id, song_history)
-    if song_history:
-        logger.info("OpenSubsonic getSongHistory endpoint: available")
 
     while True:
         current_time = datetime.now(timezone.utc)

@@ -1,6 +1,15 @@
 import pytest
 
+from src.listenbrainz_ingest import playing_now_store
+
 pytest_plugins = ("pytest_asyncio",)
+
+
+@pytest.fixture(autouse=True)
+def _reset_playing_now_store():
+    playing_now_store.reset()
+    yield
+    playing_now_store.reset()
 
 
 @pytest.fixture

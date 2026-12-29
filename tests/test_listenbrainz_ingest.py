@@ -41,7 +41,7 @@ def _config() -> ListenBrainzIngestConfig:
     )
 
 
-def test_listenbrainz_normalization_keeps_unknown_fields_unknown():
+def test_listenbrainz_normalization_extracts_duration_and_keeps_missing_unknown():
     parsed = parse_submission(
         _payload(),
         _config(),
@@ -49,9 +49,19 @@ def test_listenbrainz_normalization_keeps_unknown_fields_unknown():
     )
     event = parsed.events[0]
     assert event["track_id"] == "mbid:recording-id"
-    assert event["listen_duration_sec"] is None
-    assert event["duration_confidence"] == "unknown"
+    assert event["listen_duration_sec"] == 180
+    assert event["duration_confidence"] == "reported"
     assert event["is_transcoding"] is None
+
+    no_duration = _payload()
+    no_duration["payload"][0]["track_metadata"]["additional_info"].pop("duration_ms")
+    missing_event = parse_submission(
+        no_duration,
+        _config(),
+        now=datetime(2026, 9, 10, tzinfo=timezone.utc),
+    ).events[0]
+    assert missing_event["listen_duration_sec"] is None
+    assert missing_event["duration_confidence"] == "unknown"
 
 
 @pytest.mark.asyncio
@@ -134,7 +144,7 @@ async def test_receiver_authenticates_and_deduplicates_retries(isolated_db, monk
         row = db.execute(
             "SELECT listen_duration_sec, is_transcoding, source FROM play_history"
         ).fetchone()
-    assert row == (None, None, "listenbrainz")
+    assert row == (180, None, "listenbrainz")
 
 
 @pytest.mark.asyncio
@@ -189,3 +199,51 @@ async def test_receiver_limits_chunked_request_bodies(monkeypatch):
         )
 
     assert response.status_code == 413
+
+
+@pytest.mark.asyncio
+async def test_multiuser_requires_user_name_and_single_clears_playing_now(
+    isolated_db, monkeypatch
+):
+    from src.collectors import active_now_playing, discard_user_sessions
+    from src.listenbrainz_ingest import playing_now_store
+
+    await init_db(isolated_db)
+    playing_now_store.reset()
+    monkeypatch.setenv("LISTENBRAINZ_INGEST_TOKEN", "receiver-secret")
+    monkeypatch.delenv("LISTENBRAINZ_INGEST_USERNAME", raising=False)
+    headers = {"Authorization": "Token receiver-secret"}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        # Missing user_name in multi-user mode returns 400
+        missing = await ac.post("/1/submit-listens", headers=headers, json=_payload())
+        assert missing.status_code == 400
+        assert "user_name" in missing.json()["detail"]
+
+        # playing_now stored, then cleared by a single listen for the same user
+        pn = {
+            "listen_type": "playing_now",
+            "payload": [
+                {
+                    "user_name": "eva",
+                    "track_metadata": {
+                        "artist_name": "Janacek",
+                        "track_name": "Sinfonietta",
+                    },
+                }
+            ],
+        }
+        assert (await ac.post("/1/submit-listens", headers=headers, json=pn)).status_code == 200
+        assert any(item["username"] == "eva" for item in active_now_playing())
+
+        single = _payload()
+        single["payload"][0]["user_name"] = "eva"
+        assert (await ac.post("/1/submit-listens", headers=headers, json=single)).status_code == 200
+        assert not any(item["username"] == "eva" for item in active_now_playing())
+
+        # discard_user_sessions also clears playing_now
+        assert (await ac.post("/1/submit-listens", headers=headers, json=pn)).status_code == 200
+        assert any(item["username"] == "eva" for item in active_now_playing())
+        discard_user_sessions("eva")
+        assert not any(item["username"] == "eva" for item in active_now_playing())
+    playing_now_store.reset()

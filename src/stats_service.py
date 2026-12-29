@@ -16,7 +16,11 @@ from weakref import WeakKeyDictionary
 
 from src.auth import current_access_context
 from src.config import env_int
-from src.dashboard_cache import DashboardSnapshotCache, dashboard_snapshot_cache
+from src.dashboard_cache import (
+    DashboardSnapshotCache,
+    _extract_event_year,
+    dashboard_snapshot_cache,
+)
 from src.persistence import save_imported_events, save_play_attempt, save_play_session
 from src.privacy_ops import (
     apply_retention_purge,
@@ -131,15 +135,35 @@ class StatsService:
     async def invalidate(self) -> None:
         await self._cache.invalidate()
 
-    async def _invalidate_after_playback_write(self) -> None:
+    async def _invalidate_after_playback_write(
+        self,
+        played_at: str | None = None,
+    ) -> None:
         try:
-            await self._cache.invalidate()
+            if hasattr(self._cache, "invalidate_for_play"):
+                await self._cache.invalidate_for_play(played_at)
+            else:
+                await self._cache.invalidate()
         except Exception as exc:
             logger.error(
                 "Dashboard cache invalidation failed after a successful playback write "
                 "(type=%s)",
                 exception_kind(exc),
             )
+
+    @staticmethod
+    def _earliest_played_at(events: list[dict]) -> str | None:
+        earliest_year: int | None = None
+        earliest_raw: str | None = None
+        for event in events:
+            raw = event.get("played_at")
+            event_year = _extract_event_year(raw)
+            if event_year is None:
+                return None
+            if earliest_year is None or event_year < earliest_year:
+                earliest_year = event_year
+                earliest_raw = raw
+        return earliest_raw
 
     async def record_session(self, session: dict) -> None:
         source_id = str(session.get("source_id") or "legacy")
@@ -156,7 +180,7 @@ class StatsService:
                 runtime_state.record_save_failure(source_id)
                 raise
             runtime_state.record_save_success(source_id)
-            await self._invalidate_after_playback_write()
+            await self._invalidate_after_playback_write(session.get("last_seen_at"))
             logger.debug("Recorded play session (duration=%ss)", session["duration_sec"])
 
     async def record_attempt(self, attempt: dict) -> None:
@@ -174,7 +198,6 @@ class StatsService:
                 runtime_state.record_save_failure(source_id)
                 raise
             runtime_state.record_save_success(source_id)
-            await self._invalidate_after_playback_write()
 
     async def record_imported_events(self, events: list[dict]) -> int:
         """Write importer events through the idempotent dedup path."""
@@ -195,7 +218,9 @@ class StatsService:
                     runtime_state.record_save_failure(source_id)
                     raise
             if imported:
-                await self._cache.invalidate()
+                await self._invalidate_after_playback_write(
+                    self._earliest_played_at(events)
+                )
             return imported
         finally:
             runtime_state.record_import(time.perf_counter() - started)
@@ -276,12 +301,12 @@ class StatsService:
         scope: StatsScope,
         identity: EntityIdentity,
     ) -> dict:
-        """Return a cached artist, album, or client detail for one stats scope."""
+        """Return a cached artist, album, client, or track detail for one stats scope."""
         async def build() -> dict:
             detail = await self._read_repository.entity_detail(scope, identity)
             if identity.entity_type != "album":
                 return detail
-            return {**detail, "cover_art_id": identity.entity_id}
+            return {**detail, "cover_art_id": detail.get("cover_art_id") or identity.entity_id}
 
         return await self._cache.get_or_create(
             ("entity_detail", scope, identity),
@@ -308,8 +333,9 @@ class StatsService:
         username: str | None = None,
         artist_mode: str = "combined",
         month: int | None = None,
+        metric: str = "plays",
     ):
-        key = ("review", year, month, timezone_name, source_id, username, artist_mode)
+        key = ("review", year, month, timezone_name, source_id, username, artist_mode, metric)
 
         async def build() -> dict:
             summary = await get_review_summary(
@@ -319,6 +345,7 @@ class StatsService:
                 username=username,
                 artist_mode=artist_mode,
                 month=month,
+                metric=metric,
             )
             summary["top_albums"] = self._attach_album_cover_ids(summary["top_albums"])
             return summary
@@ -352,6 +379,7 @@ class StatsService:
             ],
             "top_artists": snapshot["top_artists"],
             "top_albums": top_albums,
+            "top_tracks": snapshot.get("top_tracks", []),
         }
 
 

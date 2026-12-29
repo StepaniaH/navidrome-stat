@@ -1,4 +1,4 @@
-"""Artist, album, and client drill-down statistics."""
+"""Artist, album, client, and track drill-down statistics."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from src.windows import (
     resolve_timezone,
 )
 
-EntityType = Literal["artist", "album", "client"]
+EntityType = Literal["artist", "album", "client", "track"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,8 +49,8 @@ class EntityIdentity:
         source_id: str | None = None,
         artist: str | None = None,
     ) -> EntityIdentity:
-        if entity_type not in ("artist", "album", "client"):
-            raise ValueError("entity_type must be one of: artist, album, client")
+        if entity_type not in ("artist", "album", "client", "track"):
+            raise ValueError("entity_type must be one of: artist, album, client, track")
         if not isinstance(name, str) or not name.strip():
             raise ValueError("name must not be empty")
         if entity_type == "album" and not source_id:
@@ -73,9 +73,26 @@ def _entity_predicate(identity: EntityIdentity) -> tuple[str, list]:
         return "artist = ?", [identity.name]
     if identity.entity_type == "client":
         return "client_name = ?", [identity.name]
+    if identity.entity_type == "track":
+        predicates: list[str] = []
+        params: list = []
+        if identity.source_id:
+            predicates.append("COALESCE(source_id, ?) = ?")
+            params.extend([LEGACY_SOURCE_ID, identity.source_id])
+        if identity.entity_id:
+            predicates.append("NULLIF(track_id, '') = ?")
+            params.append(identity.entity_id)
+        else:
+            predicates.append("NULLIF(track_id, '') IS NULL")
+            predicates.append("title = ?")
+            params.append(identity.name)
+            if identity.artist:
+                predicates.append("COALESCE(artist, '') = ?")
+                params.append(identity.artist)
+        return " AND ".join(predicates), params
 
     predicates = ["album = ?"]
-    params: list = [identity.name]
+    params = [identity.name]
     if identity.source_id:
         predicates.append("COALESCE(source_id, ?) = ?")
         params.extend([LEGACY_SOURCE_ID, identity.source_id])
@@ -279,6 +296,99 @@ async def _client_rank(
     return int(row[0]) if row else None
 
 
+async def _track_rank(
+    db: aiosqlite.Connection,
+    scope: StatsScope,
+    identity: EntityIdentity,
+    *,
+    previous: bool,
+) -> int | None:
+    pred, params = scope_predicate(scope, previous=previous)
+    order_by = (
+        "play_count DESC, total_listen_sec DESC, title ASC, COALESCE(artist, '') ASC, "
+        "source_id ASC, COALESCE(track_id, '') ASC"
+        if scope.metric == "plays"
+        else "total_listen_sec DESC, play_count DESC, title ASC, COALESCE(artist, '') ASC, "
+        "source_id ASC, COALESCE(track_id, '') ASC"
+    )
+    target_predicates = []
+    target_params: list = []
+    if identity.source_id:
+        target_predicates.append("source_id = ?")
+        target_params.append(identity.source_id)
+    if identity.entity_id:
+        target_predicates.append("track_id = ?")
+        target_params.append(identity.entity_id)
+    else:
+        target_predicates.extend(["track_id IS NULL", "title = ?"])
+        target_params.append(identity.name)
+        if identity.artist:
+            target_predicates.append("COALESCE(artist, '') = ?")
+            target_params.append(identity.artist)
+    target_where = " AND ".join(target_predicates) or "1=1"
+    async with db.execute(
+        f"""
+        WITH track_rows AS (
+            SELECT
+                id,
+                played_at_epoch,
+                COALESCE(NULLIF(title, ''), NULLIF(track_id, ''), '-') AS title,
+                artist,
+                NULLIF(track_id, '') AS track_id,
+                COALESCE(source_id, ?) AS normalized_source_id,
+                CASE
+                    WHEN NULLIF(track_id, '') IS NOT NULL
+                        THEN 'id:' || track_id
+                    ELSE 'legacy:' || COALESCE(title, '') || char(31)
+                         || COALESCE(artist, '') || char(31)
+                         || COALESCE(album, '')
+                END AS track_key,
+                COALESCE(listen_duration_sec, 0) AS listen_duration_sec
+            FROM play_history
+            WHERE (NULLIF(track_id, '') IS NOT NULL OR NULLIF(title, '') IS NOT NULL)
+              AND ({pred})
+        ), aggregated AS (
+            SELECT
+                normalized_source_id,
+                track_key,
+                COUNT(*) AS play_count,
+                SUM(listen_duration_sec) AS total_listen_sec,
+                MAX(played_at_epoch) AS latest_played_at_epoch
+            FROM track_rows
+            GROUP BY normalized_source_id, track_key
+        ), latest AS (
+            SELECT aggregated.*, MAX(track_rows.id) AS latest_id
+            FROM aggregated
+            JOIN track_rows
+              ON track_rows.normalized_source_id = aggregated.normalized_source_id
+             AND track_rows.track_key = aggregated.track_key
+             AND track_rows.played_at_epoch IS aggregated.latest_played_at_epoch
+            GROUP BY aggregated.normalized_source_id, aggregated.track_key
+        ), entities AS (
+            SELECT
+                track_rows.title,
+                track_rows.artist,
+                track_rows.track_id,
+                latest.normalized_source_id AS source_id,
+                latest.play_count,
+                latest.total_listen_sec
+            FROM latest
+            JOIN track_rows ON track_rows.id = latest.latest_id
+        ), ranked AS (
+            SELECT
+                *,
+                ROW_NUMBER() OVER (ORDER BY {order_by}) AS entity_rank
+            FROM entities
+        )
+        SELECT entity_rank FROM ranked WHERE {target_where}
+        ORDER BY entity_rank ASC LIMIT 1
+        """,
+        [LEGACY_SOURCE_ID, *params, *target_params],
+    ) as cursor:
+        row = await cursor.fetchone()
+    return int(row[0]) if row else None
+
+
 async def _entity_rank(
     db: aiosqlite.Connection,
     scope: StatsScope,
@@ -290,6 +400,8 @@ async def _entity_rank(
         return await _artist_rank(db, scope, identity, previous=previous)
     if identity.entity_type == "client":
         return await _client_rank(db, scope, identity, previous=previous)
+    if identity.entity_type == "track":
+        return await _track_rank(db, scope, identity, previous=previous)
     return await _album_rank(db, scope, identity, previous=previous)
 
 
@@ -324,6 +436,8 @@ async def get_entity_detail(
     last_played_at: str | None = None
     resolved_entity_id = identity.entity_id
     resolved_artist = identity.artist
+    resolved_album: str | None = None
+    resolved_album_id: str | None = None
     trend: dict[str, dict] = {}
     track_totals: dict[tuple, dict] = {}
     recent_plays: list[dict] = []
@@ -382,8 +496,13 @@ async def get_entity_detail(
                             ) if credit["name"] == identity.name
                         ), None)
                     resolved_entity_id = candidate or None
-                if identity.entity_type == "album" and resolved_artist is None:
+                if identity.entity_type in ("album", "track") and resolved_artist is None:
                     resolved_artist = row["artist"] or None
+                if identity.entity_type == "track":
+                    if resolved_album is None and row["album"]:
+                        resolved_album = row["album"]
+                    if resolved_album_id is None and row["album_id"]:
+                        resolved_album_id = row["album_id"]
 
                 local = _played_at_to_local_datetime(played_at, tz)
                 if local is not None:
@@ -500,8 +619,15 @@ async def get_entity_detail(
     return {
         "entity_type": identity.entity_type,
         "name": identity.name,
-        "artist": resolved_artist if identity.entity_type == "album" else None,
+        "artist": resolved_artist if identity.entity_type in ("album", "track") else None,
+        "album": resolved_album if identity.entity_type == "track" else None,
+        "album_id": resolved_album_id if identity.entity_type == "track" else None,
         "entity_id": resolved_entity_id,
+        "cover_art_id": (
+            resolved_album_id
+            if identity.entity_type == "track"
+            else (resolved_entity_id if identity.entity_type == "album" else None)
+        ),
         "entity_source_id": identity.source_id,
         "metric": scope.metric,
         "total_plays": total_plays,

@@ -11,6 +11,7 @@ from src.listenbrainz_ingest import (
     ListenBrainzIngestConfig,
     load_ingest_config,
     parse_submission,
+    playing_now_store,
 )
 from src.stats_service import stats_service
 
@@ -88,11 +89,26 @@ async def submit_listens(request: Request):
     except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    if submission.listen_type == "playing_now" and submission.playing_now is not None:
+        playing_now_store.set(submission.playing_now)
+        return {
+            "status": "ok",
+            "inserted": 0,
+            "duplicates": 0,
+            "playing_now_stored": True,
+        }
+
     try:
         inserted = await stats_service.record_imported_events(list(submission.events))
     except Exception as exc:
         logger.error("ListenBrainz submission persistence failed: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Listen persistence failed") from exc
+    if submission.listen_type == "single":
+        for event in submission.events:
+            playing_now_store.clear(
+                str(event.get("source_id") or config.source_id),
+                str(event.get("username") or ""),
+            )
     return {
         "status": "ok",
         "inserted": inserted,

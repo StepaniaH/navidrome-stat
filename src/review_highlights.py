@@ -75,8 +75,14 @@ async def review_highlights(
     return {
         "first_recorded_tracks": new_tracks[0]["all_count"] if new_tracks else 0,
         "new_tracks": [
-            {key: value for key, value in row.items() if key != "all_count"} for row in new_tracks
+            {
+                **{key: value for key, value in row.items() if key != "all_count"},
+                "cover_art_id": row.get("album_id"),
+            }
+            for row in new_tracks
         ],
-        "returning_albums": returning_albums,
+        "returning_albums": [
+            {**row, "cover_art_id": row.get("album_id")} for row in returning_albums
+        ],
         "rising_artist": rising,
     }

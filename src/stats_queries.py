@@ -16,7 +16,7 @@ from src.stats_query_overview import (
     get_transcoding_stats,
     list_usernames,
 )
-from src.stats_query_rankings import get_top_albums, get_top_artists
+from src.stats_query_rankings import get_top_albums, get_top_artists, get_top_tracks
 from src.stats_query_relations import get_data_relations
 from src.stats_query_timeline import (
     WEEKDAY_HOUR_CELL_COUNT,
@@ -46,6 +46,7 @@ __all__ = [
     "get_time_bucket_stats",
     "get_top_albums",
     "get_top_artists",
+    "get_top_tracks",
     "get_transcoding_stats",
     "get_weekday_hour_stats",
     "list_usernames",

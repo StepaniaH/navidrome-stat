@@ -85,15 +85,48 @@ async def test_retention_preview_includes_size_estimates(db_path):
 
 
 @pytest.mark.asyncio
-async def test_permanent_retention_does_not_purge(db_path):
+async def test_permanent_retention_does_not_purge(db_path, monkeypatch):
+    import src.privacy_retention as retention_module
+
     await init_db(db_path)
     await save_play_session(_session("bob", "2020-01-01T00:00:00+00:00"), db_path=db_path)
     await set_retention_days(None, db_path)
 
     preview = await preview_retention_purge(db_path=db_path)
     assert preview["records_to_delete"] == 0
+
+    async def fail_preview(*_args, **_kwargs):
+        raise AssertionError("permanent retention purge should skip full-table preview scan")
+
+    monkeypatch.setattr(retention_module, "preview_retention_purge", fail_preview)
     result = await apply_retention_purge(db_path=db_path)
-    assert result["deleted"] == 0
+    assert result == {
+        "deleted": 0,
+        "history_deleted": 0,
+        "attempts_deleted": 0,
+        "retention_days": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_get_storage_stats_includes_wal_file_bytes(db_path):
+    from pathlib import Path
+
+    from src.privacy_ops import get_storage_stats
+
+    await init_db(db_path)
+    base_bytes = (await get_storage_stats(db_path))["database_bytes"]
+    wal = Path(f"{db_path}-wal")
+    had_wal = wal.exists()
+    prior_wal_size = wal.stat().st_size if had_wal else 0
+    extra = b"\x00" * 4096
+    wal.write_bytes((wal.read_bytes() if had_wal else b"") + extra)
+    try:
+        updated_bytes = (await get_storage_stats(db_path))["database_bytes"]
+        assert updated_bytes >= base_bytes + len(extra) - prior_wal_size
+    finally:
+        if not had_wal:
+            wal.unlink(missing_ok=True)
 
 
 @pytest.mark.asyncio

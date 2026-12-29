@@ -61,25 +61,24 @@ async def get_time_bucket_stats(
         for hour in range(WEEKDAY_HOUR_HOUR_COUNT)
     }
     async with connect_db(path) as db:
-        # In UTC an hour is an exact calendar bucket. Aggregate before moving
-        # rows across threads; other zones retain precise per-instant conversion
-        # (half-hour offsets and DST can split a UTC hour).
-        grouped_utc = timezone_name == "UTC"
-        utc_hour = "played_at_epoch - ((played_at_epoch % 3600 + 3600) % 3600)"
+        # Every modern IANA offset (including :30, :45, and DST transitions) is
+        # invariant within aligned 15-minute UTC intervals, so SQLite can always
+        # pre-aggregate by 900-second epoch buckets before converting once in Python.
+        epoch_bucket_900 = "played_at_epoch - ((played_at_epoch % 900 + 900) % 900)"
         query = (
-            f"SELECT {utc_hour} AS utc_hour, NULL, COUNT(*) FROM play_history "
-            f"WHERE {pred} AND played_at_epoch IS NOT NULL GROUP BY utc_hour "
+            f"SELECT {epoch_bucket_900} AS bucket_epoch, NULL, COUNT(*) FROM play_history "
+            f"WHERE ({pred}) AND played_at_epoch IS NOT NULL GROUP BY bucket_epoch "
             "UNION ALL SELECT NULL, played_at, 1 FROM play_history "
-            f"WHERE {pred} AND played_at_epoch IS NULL"
-            if grouped_utc else f"SELECT NULL, played_at, 1 FROM play_history WHERE {pred}"
+            f"WHERE ({pred}) AND played_at_epoch IS NULL"
         )
-        async with db.execute(query, params * 2 if grouped_utc else params) as cursor:
+        tz_obj = timezone.utc if getattr(tz, "key", None) == "UTC" else tz
+        async with db.execute(query, params * 2) as cursor:
             async for row in cursor:
                 # Older timestamps can be parseable by Python but not SQLite
                 # (for example a compact +0000 offset). Keep their fallback.
                 try:
                     local = (
-                        datetime.fromtimestamp(row[0], timezone.utc)
+                        datetime.fromtimestamp(int(row[0]), tz_obj)
                         if row[0] is not None else _played_at_to_local_datetime(row[1], tz)
                     )
                 except (OSError, OverflowError, ValueError):
