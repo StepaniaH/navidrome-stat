@@ -217,6 +217,28 @@ def _played_at_to_local_date(played_at: str, tz: ZoneInfo) -> date | None:
     return local.date() if local is not None else None
 
 
+def whole_hour_bucket_seconds(
+    tz: ZoneInfo,
+    start_date: date | None,
+    end_date: date | None,
+) -> int:
+    """Return 3600 when ``tz`` uses whole-hour UTC offsets across the span, else 900."""
+    if getattr(tz, "key", None) == "UTC":
+        return 3600
+    if start_date is None or end_date is None:
+        return 900
+    start_year = start_date.year
+    end_year = end_date.year
+    if start_year < 2000 or end_year > 2075 or (end_year - start_year) > 5:
+        return 900
+    for year in range(start_year, end_year + 1):
+        for month in range(1, 13):
+            offset = datetime(year, month, 1, 12, tzinfo=tz).utcoffset()
+            if offset is None or int(offset.total_seconds()) % 3600 != 0:
+                return 900
+    return 3600
+
+
 def _local_date_range(
     days: int,
     tz: ZoneInfo,

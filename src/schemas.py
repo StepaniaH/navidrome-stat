@@ -107,6 +107,12 @@ class SummaryStat(BaseModel):
     play_source_counts: dict[str, int] = Field(default_factory=dict)
     previous_duration_quality: Optional[DurationQuality] = None
     previous_duration_coverage_pct: Optional[float] = None
+    unique_artists: int = 0
+    unique_albums: int = 0
+    short_play_count: int = 0
+    completion_rate_pct: Optional[float] = None
+    direct_play_pct: Optional[float] = None
+    top5_artist_share_pct: Optional[float] = None
 
 
 class HourlyStat(BaseModel):
@@ -146,6 +152,7 @@ class TopArtistItem(BaseModel):
     total_listen_sec: Optional[int] = None
     value: Optional[int] = None
     artist_id: Optional[str] = None
+    unique_tracks: Optional[int] = None
 
 
 class TopAlbumItem(BaseModel):
@@ -157,6 +164,7 @@ class TopAlbumItem(BaseModel):
     album_id: Optional[str] = None
     cover_art_id: Optional[str] = None
     source_id: Optional[str] = None
+    unique_tracks: Optional[int] = None
 
 
 class TopTrackItem(BaseModel):
@@ -298,6 +306,31 @@ class RelationComparisonItem(RelationEntityBase):
     previous_total_listen_sec: int
 
 
+class RelationScatterItem(RelationEntityBase):
+    play_count: int
+    total_listen_sec: int
+    unique_tracks: int = 0
+    unique_albums: int = 0
+    replay_intensity: float = 0.0
+    dominant_daypart: Literal["night", "morning", "afternoon", "evening"] = "evening"
+
+
+class RelationClientPoint(BaseModel):
+    client_name: str
+    play_count: int
+    total_listen_sec: int
+
+
+class RelationClientMatrixRow(RelationEntityBase):
+    points: list[RelationClientPoint]
+
+
+class RelationClientMatrix(BaseModel):
+    mode: Literal["client", "pipeline"] = "client"
+    clients: list[str] = Field(default_factory=list)
+    rows: list[RelationClientMatrixRow] = Field(default_factory=list)
+
+
 class DataRelationsResponse(BaseModel):
     dimension: Literal["artist", "album", "client"]
     metric: Literal["plays", "listen_time"]
@@ -308,6 +341,8 @@ class DataRelationsResponse(BaseModel):
     trend: list[RelationTrendSeries]
     matrix: list[RelationMatrixRow]
     comparison: list[RelationComparisonItem]
+    scatter: list[RelationScatterItem] = Field(default_factory=list)
+    client_matrix: RelationClientMatrix = Field(default_factory=RelationClientMatrix)
 
 
 class HistoryItem(BaseModel):
@@ -596,6 +631,21 @@ class UsersResponse(BaseModel):
     users: list[str]
 
 
+class ClientHourlySeries(BaseModel):
+    client_name: str
+    is_other: bool = False
+    total_plays: int = 0
+    total_listen_sec: int = 0
+    hourly: list[int] = Field(default_factory=lambda: [0] * 24)
+    hourly_listen_sec: list[int] = Field(default_factory=lambda: [0] * 24)
+
+
+class ClientHourlyBreakdown(BaseModel):
+    series: list[ClientHourlySeries] = Field(default_factory=list)
+    direct_hourly: list[int] = Field(default_factory=lambda: [0] * 24)
+    transcoded_hourly: list[int] = Field(default_factory=lambda: [0] * 24)
+
+
 class DashboardSnapshot(BaseModel):
     summary: SummaryStat
     players: list[PlayerStat]
@@ -603,6 +653,7 @@ class DashboardSnapshot(BaseModel):
     hourly: list[HourlyStat]
     daily: list[DailyStat]
     heatmap: list[WeekdayHourStat]
+    client_hourly: ClientHourlyBreakdown = Field(default_factory=ClientHourlyBreakdown)
     history: list[HistoryItem]
     servers: list[ServerStat]
     available_servers: list[ServerOption]
@@ -692,6 +743,43 @@ class ReviewTopItem(BaseModel):
     album_id: Optional[str] = None
     cover_art_id: Optional[str] = None
     track_id: Optional[str] = None
+    unique_tracks: Optional[int] = None
+
+
+class ReviewWeekdayHourCell(BaseModel):
+    weekday: int
+    hour: int
+    count: int
+    total_listen_sec: int = 0
+
+
+class ReviewMonthlyLeader(BaseModel):
+    month: str
+    artist: str
+    artist_id: Optional[str] = None
+    count: int
+    total_listen_sec: int = 0
+    month_total_plays: int = 0
+    month_total_listen_sec: int = 0
+    share_pct: float = 0.0
+
+
+class ReviewPeakWindow(BaseModel):
+    weekday: int
+    hour: int
+    count: int
+    total_listen_sec: int = 0
+
+
+class ReviewSignature(BaseModel):
+    unique_artists: int = 0
+    unique_albums: int = 0
+    top5_artist_share_pct: Optional[float] = None
+    short_play_count: int = 0
+    completion_rate_pct: Optional[float] = None
+    direct_play_pct: Optional[float] = None
+    album_session_runs: int = 0
+    peak_window: Optional[ReviewPeakWindow] = None
 
 
 class ReviewResponse(BaseModel):
@@ -725,8 +813,12 @@ class ReviewResponse(BaseModel):
     biggest_month: Optional[str] = None
     monthly: list[ReviewMonthBucket]
     daily: list[ReviewDayBucket] = Field(default_factory=list)
+    calendar_daily: list[ReviewDayBucket] = Field(default_factory=list)
     hourly: list[ReviewHourBucket]
     weekday: list[ReviewWeekdayBucket]
+    weekday_hourly: list[ReviewWeekdayHourCell] = Field(default_factory=list)
+    monthly_leaders: list[ReviewMonthlyLeader] = Field(default_factory=list)
+    signature: ReviewSignature = Field(default_factory=ReviewSignature)
     top_artists: list[ReviewTopItem]
     top_albums: list[ReviewTopItem]
     top_tracks: list[ReviewTopItem]

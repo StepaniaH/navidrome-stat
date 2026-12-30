@@ -93,7 +93,13 @@ async def test_separate_artists_keep_recording_totals_and_details(db_path, metri
     combined = await StatsReadRepository(db_path).dashboard(scope("combined", metric))
     separate = await StatsReadRepository(db_path).dashboard(scope("separate", metric))
     for key in combined:
-        if key != "top_artists":
+        if key == "summary":
+            assert combined["summary"]["unique_artists"] == 1
+            assert separate["summary"]["unique_artists"] == 2
+            assert {k: v for k, v in separate["summary"].items() if k != "unique_artists"} == {
+                k: v for k, v in combined["summary"].items() if k != "unique_artists"
+            }
+        elif key != "top_artists":
             assert separate[key] == combined[key], key
     assert combined["top_artists"][0]["artist"] == "Alpha & Beta"
     assert len(combined["history"]) == len(separate["history"]) == 1
@@ -120,8 +126,17 @@ async def test_separate_artists_keep_recording_totals_and_details(db_path, metri
         2026, db_path=db_path, source_id="source-a", username="listener", artist_mode="separate"
     )
     assert [r["name"] for r in after["top_artists"]] == ["Alpha", "Beta"]
-    assert {k: v for k, v in before.items() if k != "top_artists"} == {
-        k: v for k, v in after.items() if k != "top_artists"
+    assert before["signature"]["unique_artists"] == 1
+    assert after["signature"]["unique_artists"] == 2
+    assert {k: v for k, v in before["signature"].items() if k != "unique_artists"} == {
+        k: v for k, v in after["signature"].items() if k != "unique_artists"
+    }
+    assert before["monthly_leaders"][0]["artist"] == "Alpha & Beta"
+    assert after["monthly_leaders"][0]["artist"] == "Alpha"
+    assert {
+        k: v for k, v in before.items() if k not in {"top_artists", "signature", "monthly_leaders"}
+    } == {
+        k: v for k, v in after.items() if k not in {"top_artists", "signature", "monthly_leaders"}
     }
 
 
@@ -226,7 +241,13 @@ async def test_api_and_cache_keep_artist_modes_separate(isolated_db, monkeypatch
         assert combined.status_code == separate.status_code == 200
         assert len(combined.json()["top_artists"]) == 1
         assert len(separate.json()["top_artists"]) == 2
-        assert combined.json()["summary"] == separate.json()["summary"]
+        assert combined.json()["summary"]["unique_artists"] == 1
+        assert separate.json()["summary"]["unique_artists"] == 2
+        assert {
+            k: v for k, v in combined.json()["summary"].items() if k != "unique_artists"
+        } == {
+            k: v for k, v in separate.json()["summary"].items() if k != "unique_artists"
+        }
         assert (await client.get("/api/stats/dashboard", params=common)).json() == combined.json()
         for endpoint, extra in [
             ("top-artists", {}),

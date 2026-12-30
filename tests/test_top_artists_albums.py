@@ -36,8 +36,8 @@ def test_get_top_artists_groups_and_orders(db_path):
     rows = asyncio.run(get_top_artists(db_path=db_path))
 
     assert rows == [
-        _row("artist", "Alpha", 2, 70, 2, artist_id=None),
-        _row("artist", "Beta", 1, 10, 1, artist_id=None),
+        _row("artist", "Alpha", 2, 70, 2, artist_id=None, unique_tracks=2),
+        _row("artist", "Beta", 1, 10, 1, artist_id=None, unique_tracks=1),
     ]
 
 
@@ -71,6 +71,7 @@ def test_get_top_albums_groups_and_orders(db_path):
             artist="Artist",
             album_id=None,
             source_id="legacy",
+            unique_tracks=2,
         ),
         _row(
             "album",
@@ -81,6 +82,7 @@ def test_get_top_albums_groups_and_orders(db_path):
             artist="Artist",
             album_id=None,
             source_id="legacy",
+            unique_tracks=1,
         ),
     ]
 
@@ -88,12 +90,12 @@ def test_get_top_albums_groups_and_orders(db_path):
 @pytest.mark.parametrize(
     ("name_key", "default_name", "get_entity", "expected_extra"),
     [
-        ("artist", "Alpha", get_top_artists, {"artist_id": None}),
+        ("artist", "Alpha", get_top_artists, {"artist_id": None, "unique_tracks": 1}),
         (
             "album",
             "Record A",
             get_top_albums,
-            {"artist": "Artist", "album_id": None, "source_id": "legacy"},
+            {"artist": "Artist", "album_id": None, "source_id": "legacy", "unique_tracks": 1},
         ),
     ],
 )
@@ -131,7 +133,16 @@ async def test_api_top_artists(mock_get):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         response = await ac.get("/api/stats/top-artists")
     assert response.status_code == 200
-    assert response.json() == [{"artist": "Alpha", "count": 5, "total_listen_sec": 120, "value": 5, "artist_id": None}]
+    assert response.json() == [
+        {
+            "artist": "Alpha",
+            "count": 5,
+            "total_listen_sec": 120,
+            "value": 5,
+            "artist_id": None,
+            "unique_tracks": None,
+        }
+    ]
     mock_get.assert_awaited_once_with(limit=10, days=0, timezone_name="UTC", metric="plays", artist_mode="combined")
 
 
@@ -152,6 +163,7 @@ async def test_api_top_albums(mock_get):
             "album_id": None,
             "cover_art_id": None,
             "source_id": None,
+            "unique_tracks": None,
         }
     ]
     mock_get.assert_awaited_once_with(limit=10, days=0, timezone_name="UTC", metric="plays")

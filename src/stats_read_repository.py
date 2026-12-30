@@ -20,7 +20,9 @@ from src.stats_queries import (
     get_transcoding_stats,
 )
 from src.stats_query_entities import EntityIdentity, get_entity_detail
+from src.stats_query_overview import compute_top5_artist_share_pct
 from src.stats_query_relations import RelationDimension, get_data_relations
+from src.stats_query_timeline import empty_client_hourly
 from src.stats_scope import StatsScope
 
 QUERY_BUDGET_SECONDS = env_int(
@@ -59,7 +61,8 @@ class StatsReadRepository:
         path = self._path()
         async with read_snapshot(path):
             summary = await self._timed(
-                "summary", get_summary(db_path=path, **query_scope)
+                "summary",
+                get_summary(db_path=path, artist_mode=scope.artist_mode, **query_scope),
             )
             players = await self._timed(
                 "players", get_player_stats(db_path=path, **query_scope)
@@ -68,7 +71,10 @@ class StatsReadRepository:
                 "transcoding", get_transcoding_stats(db_path=path, **query_scope)
             )
             time_buckets = await self._timed(
-                "time_buckets", get_time_bucket_stats(db_path=path, **query_scope)
+                "time_buckets",
+                get_time_bucket_stats(
+                    db_path=path, include_client_hourly=True, **query_scope
+                ),
             )
             history = await self._timed(
                 "history",
@@ -113,11 +119,18 @@ class StatsReadRepository:
                 ),
             )
 
+        summary["top5_artist_share_pct"] = compute_top5_artist_share_pct(
+            top_artists,
+            total_plays=int(summary.get("total_plays") or 0),
+            total_listen_sec=int(summary.get("total_listen_sec") or 0),
+            metric=scope.metric,
+        )
         return {
             "summary": summary,
             "players": players,
             "transcoding": transcoding,
             "time_buckets": time_buckets,
+            "client_hourly": time_buckets.get("client_hourly") or empty_client_hourly(),
             "history": history,
             "servers": servers,
             "available_servers": available_servers,

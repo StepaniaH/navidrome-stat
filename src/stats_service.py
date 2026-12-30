@@ -32,6 +32,7 @@ from src.runtime_state import runtime_state
 from src.server_registry import delete_server, save_server
 from src.stats_query_entities import EntityIdentity
 from src.stats_query_relations import RelationDimension
+from src.stats_query_timeline import empty_client_hourly
 from src.stats_read_repository import StatsReadRepository, stats_read_repository
 from src.stats_scope import StatsScope
 
@@ -371,6 +372,11 @@ class StatsService:
             "hourly": time_buckets["hourly"],
             "daily": time_buckets["daily"],
             "heatmap": time_buckets["heatmap"],
+            "client_hourly": (
+                snapshot.get("client_hourly")
+                or time_buckets.get("client_hourly")
+                or empty_client_hourly()
+            ),
             "history": snapshot["history"],
             "servers": snapshot["servers"],
             "available_servers": [

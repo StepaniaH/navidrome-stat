@@ -55,6 +55,59 @@ def _source_match_sql(source_id: str) -> tuple[str, list]:
     return "source_id = ?", [source_id]
 
 
+async def _source_seek_clause(
+    db: aiosqlite.Connection,
+    source_id: str | None,
+) -> tuple[str, list]:
+    """Return a leading ``source_id IN (...) AND `` predicate to enable index seeks."""
+    if source_id is not None:
+        return "", []
+    async with db.execute("SELECT DISTINCT source_id FROM play_history") as cursor:
+        rows = await cursor.fetchall()
+    if not rows or any(row[0] is None for row in rows):
+        return "", []
+    source_ids = [row[0] for row in rows]
+    placeholders = ",".join("?" for _ in source_ids)
+    return f"source_id IN ({placeholders}) AND ", source_ids
+
+
+_ALBUM_UNIQUE_TRACKS_SQL = """
+    COUNT(DISTINCT CASE
+        WHEN track_id IS NOT NULL AND track_id != '' THEN 'id:' || track_id
+        ELSE 'legacy:' || COALESCE(title, '') || char(31) || COALESCE(artist, '')
+    END)
+"""
+
+_ARTIST_UNIQUE_TRACKS_SQL = """
+    COUNT(DISTINCT (
+        COALESCE(source_id, ?) || char(31) ||
+        CASE
+            WHEN track_id IS NOT NULL AND track_id != '' THEN 'id:' || track_id
+            ELSE 'legacy:' || COALESCE(title, '') || char(31) || COALESCE(album, '')
+        END
+    ))
+"""
+
+
+def _album_match_sql(
+    album_id_key: str,
+    album_key: str,
+    artist_key: str,
+) -> tuple[str, list]:
+    if album_id_key:
+        return "album_id = ? AND album IS NOT NULL AND album != ''", [album_id_key]
+    if artist_key == "":
+        artist_sql = "(artist IS NULL OR artist = '')"
+        artist_params: list = []
+    else:
+        artist_sql = "artist = ?"
+        artist_params = [artist_key]
+    return (
+        f"(album_id IS NULL OR album_id = '') AND album = ? AND {artist_sql}",
+        [album_key, *artist_params],
+    )
+
+
 async def get_top_albums(
     limit: int = 10,
     days: int = 0,
@@ -93,7 +146,7 @@ async def get_top_albums(
                         artist,
                         COUNT(*) AS play_count,
                         MAX(played_at_epoch) AS latest_played_at_epoch
-                    FROM play_history
+                    FROM play_history INDEXED BY idx_play_history_source_album_id_epoch
                     WHERE album IS NOT NULL AND album != '' AND ({pred})
                     GROUP BY source_id, album_id, album, artist
                 ), aggregated AS (
@@ -166,29 +219,24 @@ async def get_top_albums(
             out = []
             for row in winners:
                 src_sql, src_params = _source_match_sql(row["source_id"])
-                if row["album_id_key"]:
-                    album_sql = "album_id = ? AND album IS NOT NULL AND album != ''"
-                    album_params = [row["album_id_key"]]
-                else:
-                    if row["artist_key"] == "":
-                        artist_sql = "(artist IS NULL OR artist = '')"
-                        artist_params: list = []
-                    else:
-                        artist_sql = "artist = ?"
-                        artist_params = [row["artist_key"]]
-                    album_sql = (
-                        f"(album_id IS NULL OR album_id = '') AND album = ? AND {artist_sql}"
-                    )
-                    album_params = [row["album_key"], *artist_params]
+                album_sql, album_params = _album_match_sql(
+                    row["album_id_key"],
+                    row["album_key"],
+                    row["artist_key"],
+                )
                 async with db.execute(
                     f"""
-                    SELECT COALESCE(SUM(listen_duration_sec), 0)
+                    SELECT
+                        COALESCE(SUM(listen_duration_sec), 0),
+                        {_ALBUM_UNIQUE_TRACKS_SQL}
                     FROM play_history
                     WHERE {src_sql} AND {album_sql} AND ({pred})
                     """,
                     [*src_params, *album_params, *params],
                 ) as cursor:
-                    total_listen_sec = int((await cursor.fetchone())[0] or 0)
+                    detail_row = await cursor.fetchone()
+                total_listen_sec = int(detail_row[0] or 0)
+                unique_tracks = int(detail_row[1] or 0)
                 count = int(row["count"] or 0)
                 out.append({
                     "album": row["album"],
@@ -198,6 +246,7 @@ async def get_top_albums(
                     "count": count,
                     "total_listen_sec": total_listen_sec,
                     "value": count,
+                    "unique_tracks": unique_tracks,
                 })
             return out
 
@@ -261,6 +310,9 @@ async def get_top_albums(
                 ph.artist,
                 NULLIF(ph.album_id, '') AS album_id,
                 latest.normalized_source_id AS source_id,
+                latest.album_id_key,
+                latest.album_key,
+                latest.artist_key,
                 latest.play_count AS count,
                 latest.total_listen_sec,
                 latest.{value_column} AS value
@@ -272,18 +324,34 @@ async def get_top_albums(
             [LEGACY_SOURCE_ID, *params, limit, limit, LEGACY_SOURCE_ID, *latest_user_params, limit],
         ) as cursor:
             rows = await cursor.fetchall()
-    return [
-        {
-            "album": row["album"],
-            "artist": row["artist"],
-            "album_id": row["album_id"],
-            "source_id": row["source_id"],
-            "count": int(row["count"] or 0),
-            "total_listen_sec": int(row["total_listen_sec"] or 0),
-            "value": int(row["value"] or 0),
-        }
-        for row in rows
-    ]
+        out = []
+        for row in rows:
+            src_sql, src_params = _source_match_sql(row["source_id"])
+            album_sql, album_params = _album_match_sql(
+                row["album_id_key"],
+                row["album_key"],
+                row["artist_key"],
+            )
+            async with db.execute(
+                f"""
+                SELECT {_ALBUM_UNIQUE_TRACKS_SQL}
+                FROM play_history
+                WHERE {src_sql} AND {album_sql} AND ({pred})
+                """,
+                [*src_params, *album_params, *params],
+            ) as cursor:
+                unique_tracks = int((await cursor.fetchone())[0] or 0)
+            out.append({
+                "album": row["album"],
+                "artist": row["artist"],
+                "album_id": row["album_id"],
+                "source_id": row["source_id"],
+                "count": int(row["count"] or 0),
+                "total_listen_sec": int(row["total_listen_sec"] or 0),
+                "value": int(row["value"] or 0),
+                "unique_tracks": unique_tracks,
+            })
+        return out
 
 
 async def get_top_tracks(
@@ -296,6 +364,9 @@ async def get_top_tracks(
     start_date: date | None = None,
     end_date: date | None = None,
     username: str | None = None,
+    *,
+    _out_meta: dict | None = None,
+    _prefer_table_scan: bool = False,
 ):
     """Return tracks ranked by plays or listen time for the selected window."""
     if metric not in ("plays", "listen_time"):
@@ -330,6 +401,16 @@ async def get_top_tracks(
             has_legacy_tracks = await cursor.fetchone() is not None
 
         if not has_legacy_tracks:
+            total_unique_col = (
+                ", (SELECT COUNT(*) FROM aggregated) AS total_unique_tracks"
+                if _out_meta is not None
+                else ""
+            )
+            scan_hint = (
+                " NOT INDEXED"
+                if _prefer_table_scan and source_id is None and username is None
+                else ""
+            )
             async with db.execute(
                 f"""
                 WITH aggregated AS (
@@ -339,7 +420,7 @@ async def get_top_tracks(
                         COUNT(*) AS play_count,
                         COALESCE(SUM(listen_duration_sec), 0) AS total_listen_sec,
                         MAX(played_at_epoch) AS latest_played_at_epoch
-                    FROM play_history
+                    FROM play_history{scan_hint}
                     WHERE track_id IS NOT NULL AND track_id != '' AND ({pred})
                     GROUP BY normalized_source_id, track_id_key
                 ), cutoff AS (
@@ -387,6 +468,7 @@ async def get_top_tracks(
                     latest.play_count AS count,
                     latest.total_listen_sec,
                     latest.{value_column} AS value
+                    {total_unique_col}
                 FROM latest
                 JOIN play_history ph ON ph.id = latest.latest_id
                 LEFT JOIN servers s ON s.id = latest.normalized_source_id
@@ -405,6 +487,10 @@ async def get_top_tracks(
                 ],
             ) as cursor:
                 rows = await cursor.fetchall()
+            if _out_meta is not None:
+                _out_meta["unique_tracks"] = (
+                    int(rows[0]["total_unique_tracks"] or 0) if rows else 0
+                )
             out = []
             for row in rows:
                 album_id = row["album_id"]
@@ -608,7 +694,7 @@ async def _get_top_entity(
                 f"""
                 WITH raw_artists AS MATERIALIZED (
                     SELECT source_id, artist, COUNT(*) AS raw_count
-                    FROM play_history
+                    FROM play_history INDEXED BY idx_play_history_source_artist_epoch
                     WHERE artist IS NOT NULL AND artist != '' AND ({pred})
                     GROUP BY source_id, artist
                 )
@@ -625,17 +711,19 @@ async def _get_top_entity(
                 return []
             names = [row["name"] for row in winners]
             placeholders = ",".join("?" for _ in names)
+            seek_sql, seek_params = await _source_seek_clause(db, source_id)
             async with db.execute(
                 f"""
                 SELECT
                     artist AS name,
                     {id_expr}
-                    COALESCE(SUM(listen_duration_sec), 0) AS total_listen_sec
+                    COALESCE(SUM(listen_duration_sec), 0) AS total_listen_sec,
+                    {_ARTIST_UNIQUE_TRACKS_SQL} AS unique_tracks
                 FROM play_history
-                WHERE artist IN ({placeholders}) AND ({pred})
+                WHERE {seek_sql}artist IN ({placeholders}) AND ({pred})
                 GROUP BY artist
                 """,
-                [*names, *params],
+                [LEGACY_SOURCE_ID, *seek_params, *names, *params],
             ) as cursor:
                 details = {row["name"]: row for row in await cursor.fetchall()}
             out = []
@@ -648,6 +736,7 @@ async def _get_top_entity(
                     "count": count,
                     "total_listen_sec": int(detail["total_listen_sec"] or 0) if detail else 0,
                     "value": count,
+                    "unique_tracks": int(detail["unique_tracks"] or 0) if detail else 0,
                 }
                 if entity_id_column:
                     entry[entity_id_column] = detail["entity_id"] if detail else None
@@ -672,6 +761,48 @@ async def _get_top_entity(
         ) as cursor:
             rows = await cursor.fetchall()
 
+        unique_track_map: dict[str, int] = {}
+        if rows and entity_column == "artist":
+            names = [row["name"] for row in rows]
+            placeholders = ",".join("?" for _ in names)
+            if artist_mode == "combined":
+                seek_sql, seek_params = (
+                    await _source_seek_clause(db, source_id)
+                    if username is None
+                    else ("", [])
+                )
+                async with db.execute(
+                    f"""
+                    SELECT
+                        artist AS name,
+                        {_ARTIST_UNIQUE_TRACKS_SQL} AS unique_tracks
+                    FROM play_history
+                    WHERE {seek_sql}artist IN ({placeholders}) AND ({pred})
+                    GROUP BY artist
+                    """,
+                    [LEGACY_SOURCE_ID, *seek_params, *names, *params],
+                ) as cursor:
+                    unique_track_map = {
+                        r["name"]: int(r["unique_tracks"] or 0)
+                        for r in await cursor.fetchall()
+                    }
+            else:
+                async with db.execute(
+                    f"""
+                    SELECT
+                        {name_column} AS name,
+                        {_ARTIST_UNIQUE_TRACKS_SQL} AS unique_tracks
+                    FROM {source}
+                    WHERE {name_column} IN ({placeholders}) AND ({pred})
+                    GROUP BY {name_column}
+                    """,
+                    [LEGACY_SOURCE_ID, *names, *params],
+                ) as cursor:
+                    unique_track_map = {
+                        r["name"]: int(r["unique_tracks"] or 0)
+                        for r in await cursor.fetchall()
+                    }
+
     out = []
     for row in rows:
         entry = {
@@ -680,6 +811,8 @@ async def _get_top_entity(
             "total_listen_sec": int(row["total_listen_sec"] or 0),
             "value": int(row["value"] or 0),
         }
+        if entity_column == "artist":
+            entry["unique_tracks"] = unique_track_map.get(row["name"], 0)
         if entity_id_column:
             entry[f"{entity_id_column}"] = row["entity_id"]
         out.append(entry)

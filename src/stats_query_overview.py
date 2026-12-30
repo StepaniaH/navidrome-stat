@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 
 import aiosqlite
 
+from src.artist_credits import ARTIST_MODES
 from src.core_types import (
     DurationQuality,
     combine_duration_qualities,
@@ -284,6 +285,147 @@ async def get_transcoding_stats(
     return out
 
 
+def compute_top5_artist_share_pct(
+    top_artists: list[dict],
+    *,
+    total_plays: int,
+    total_listen_sec: int = 0,
+    metric: str = "plays",
+) -> float | None:
+    """Return the percentage share of the top 5 artists for the active metric."""
+    if metric == "listen_time":
+        if total_listen_sec <= 0:
+            return None
+        top5 = sum(int(row.get("total_listen_sec") or 0) for row in top_artists[:5])
+        return min(100.0, round(top5 / total_listen_sec * 100, 1))
+    if total_plays <= 0:
+        return None
+    top5 = sum(int(row.get("count") or 0) for row in top_artists[:5])
+    return min(100.0, round(top5 / total_plays * 100, 1))
+
+
+async def count_unique_artists(
+    db: aiosqlite.Connection,
+    predicate: str,
+    params: list,
+    *,
+    artist_mode: str = "combined",
+    username: str | None = None,
+) -> int:
+    """Count distinct non-empty artists in the filtered play_history window."""
+    if artist_mode not in ARTIST_MODES:
+        raise ValueError("artist_mode must be one of: combined, separate")
+    if artist_mode == "separate":
+        async with db.execute(
+            f"""
+            WITH distinct_credit_rows AS MATERIALIZED (
+                SELECT DISTINCT artist, artists, artist_id
+                FROM play_history
+                WHERE ({predicate})
+                  AND ((artist IS NOT NULL AND artist != '') OR artists IS NOT NULL)
+            )
+            SELECT COUNT(DISTINCT credited_artist)
+            FROM (
+                SELECT json_extract(credit.value, '$.name') AS credited_artist
+                FROM distinct_credit_rows,
+                     json_each(artist_credits(artist, artists, artist_id)) AS credit
+            )
+            WHERE credited_artist IS NOT NULL AND credited_artist != ''
+            """,
+            params,
+        ) as cursor:
+            return int((await cursor.fetchone())[0] or 0)
+    if username is None:
+        async with db.execute(
+            f"""
+            WITH raw_artists AS MATERIALIZED (
+                SELECT source_id, artist
+                FROM play_history INDEXED BY idx_play_history_source_artist_epoch
+                WHERE artist IS NOT NULL AND artist != '' AND ({predicate})
+                GROUP BY source_id, artist
+            )
+            SELECT COUNT(*) FROM (
+                SELECT 1 FROM raw_artists GROUP BY artist
+            )
+            """,
+            params,
+        ) as cursor:
+            return int((await cursor.fetchone())[0] or 0)
+    async with db.execute(
+        f"""
+        SELECT COUNT(DISTINCT artist)
+        FROM play_history
+        WHERE artist IS NOT NULL AND artist != '' AND ({predicate})
+        """,
+        params,
+    ) as cursor:
+        return int((await cursor.fetchone())[0] or 0)
+
+
+async def count_unique_albums(
+    db: aiosqlite.Connection,
+    predicate: str,
+    params: list,
+    *,
+    username: str | None = None,
+) -> int:
+    """Count distinct non-empty normalized albums in the filtered window."""
+    if username is None:
+        async with db.execute(
+            f"""
+            WITH raw_albums AS MATERIALIZED (
+                SELECT source_id, album_id, album, artist
+                FROM play_history INDEXED BY idx_play_history_source_album_id_epoch
+                WHERE album IS NOT NULL AND album != '' AND ({predicate})
+                GROUP BY source_id, album_id, album, artist
+            )
+            SELECT COUNT(*) FROM (
+                SELECT 1 FROM raw_albums
+                GROUP BY
+                    COALESCE(source_id, ?),
+                    COALESCE(NULLIF(album_id, ''), ''),
+                    CASE WHEN NULLIF(album_id, '') IS NOT NULL THEN '' ELSE album END,
+                    CASE WHEN NULLIF(album_id, '') IS NOT NULL THEN '' ELSE COALESCE(artist, '') END
+            )
+            """,
+            [*params, LEGACY_SOURCE_ID],
+        ) as cursor:
+            return int((await cursor.fetchone())[0] or 0)
+    async with db.execute(
+        f"""
+        SELECT COUNT(*) FROM (
+            SELECT 1
+            FROM play_history
+            WHERE album IS NOT NULL AND album != '' AND ({predicate})
+            GROUP BY
+                COALESCE(source_id, ?),
+                COALESCE(NULLIF(album_id, ''), ''),
+                CASE WHEN NULLIF(album_id, '') IS NOT NULL THEN '' ELSE album END,
+                CASE WHEN NULLIF(album_id, '') IS NOT NULL THEN '' ELSE COALESCE(artist, '') END
+        )
+        """,
+        [*params, LEGACY_SOURCE_ID],
+    ) as cursor:
+        return int((await cursor.fetchone())[0] or 0)
+
+
+async def count_short_plays(
+    db: aiosqlite.Connection,
+    predicate: str,
+    params: list,
+) -> int:
+    """Count below-threshold short-play attempts in the filtered window."""
+    async with db.execute(
+        f"""
+        SELECT COUNT(*)
+        FROM play_attempts
+        WHERE ({predicate}) AND outcome = 'short_play'
+        """,
+        params,
+    ) as cursor:
+        return int((await cursor.fetchone())[0] or 0)
+
+
 async def get_summary(
     days: int = 0,
     timezone_name: str = TIMEZONE_DEFAULT,
@@ -292,6 +434,7 @@ async def get_summary(
     start_date: date | None = None,
     end_date: date | None = None,
     username: str | None = None,
+    artist_mode: str = "combined",
 ):
     """Return listening aggregates and previous-window comparisons.
 
@@ -300,6 +443,8 @@ async def get_summary(
     span for all history. Comparisons are absent for all history and when the
     previous total is zero.
     """
+    if artist_mode not in ARTIST_MODES:
+        raise ValueError("artist_mode must be one of: combined, separate")
     path = _path(db_path)
     tz = resolve_timezone(timezone_name)
     cur_pred, cur_params = _window_predicate(
@@ -318,6 +463,23 @@ async def get_summary(
         "unknown": 0,
     }
     play_source_counts: dict[str, int] = {}
+    inline_breadth = username is not None and artist_mode == "combined"
+    inline_breadth_sql = (
+        """
+                , COUNT(DISTINCT NULLIF(artist, '')) AS unique_artists,
+                COUNT(DISTINCT CASE
+                    WHEN album IS NOT NULL AND album != '' THEN
+                        COALESCE(source_id, 'legacy') || char(31) ||
+                        COALESCE(NULLIF(album_id, ''), '') || char(31) ||
+                        CASE WHEN NULLIF(album_id, '') IS NOT NULL THEN '' ELSE album END
+                        || char(31) ||
+                        CASE WHEN NULLIF(album_id, '') IS NOT NULL THEN ''
+                             ELSE COALESCE(artist, '') END
+                END) AS unique_albums
+        """
+        if inline_breadth
+        else ""
+    )
     async with connect_db(path) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
@@ -329,13 +491,56 @@ async def get_summary(
                     COALESCE(source_id, 'legacy') || char(31) ||
                     COALESCE(track_id, '')
                 )) AS unique_tracks,
-                COUNT(DISTINCT client_name) AS client_count
+                COUNT(DISTINCT client_name) AS client_count,
+                COALESCE(SUM(CASE WHEN is_transcoding = 0 THEN 1 ELSE 0 END), 0) AS direct_plays,
+                COALESCE(SUM(CASE WHEN is_transcoding = 1 THEN 1 ELSE 0 END), 0) AS transcoded_plays
+                {inline_breadth_sql}
             FROM play_history
             WHERE {cur_pred}
             """,
             cur_params,
         ) as cursor:
             row = await cursor.fetchone()
+
+        total_plays = int(row["total_plays"] or 0)
+        total_listen_sec = int(row["total_listen_sec"] or 0)
+        unique_tracks = int(row["unique_tracks"] or 0)
+        client_count = int(row["client_count"] or 0)
+        direct_plays = int(row["direct_plays"] or 0)
+        transcoded_plays = int(row["transcoded_plays"] or 0)
+        if total_plays == 0:
+            unique_artists = 0
+            unique_albums = 0
+        elif inline_breadth:
+            unique_artists = int(row["unique_artists"] or 0)
+            unique_albums = int(row["unique_albums"] or 0)
+        else:
+            unique_artists = await count_unique_artists(
+                db,
+                cur_pred,
+                cur_params,
+                artist_mode=artist_mode,
+                username=username,
+            )
+            unique_albums = await count_unique_albums(
+                db,
+                cur_pred,
+                cur_params,
+                username=username,
+            )
+        short_play_count = await count_short_plays(db, cur_pred, cur_params)
+        known_transcoding = direct_plays + transcoded_plays
+        direct_play_pct = (
+            round(direct_plays / known_transcoding * 100, 1)
+            if known_transcoding > 0
+            else None
+        )
+        attempts_total = total_plays + short_play_count
+        completion_rate_pct = (
+            round(total_plays / attempts_total * 100, 1)
+            if attempts_total > 0
+            else None
+        )
 
         async with db.execute(
             f"""
@@ -390,10 +595,6 @@ async def get_summary(
                     if parsed_date is not None:
                         local_dates.add(parsed_date)
 
-        total_plays = int(row["total_plays"] or 0)
-        total_listen_sec = int(row["total_listen_sec"] or 0)
-        unique_tracks = int(row["unique_tracks"] or 0)
-        client_count = int(row["client_count"] or 0)
         duration_count = total_plays - duration_quality_counts["unknown"]
         duration_coverage_pct = (
             round(duration_count / total_plays * 100, 2) if total_plays else 0.0
@@ -559,4 +760,10 @@ async def get_summary(
             "play_source_counts": play_source_counts,
             "previous_duration_quality": previous_duration_quality,
             "previous_duration_coverage_pct": previous_duration_coverage_pct,
+            "unique_artists": unique_artists,
+            "unique_albums": unique_albums,
+            "short_play_count": short_play_count,
+            "completion_rate_pct": completion_rate_pct,
+            "direct_play_pct": direct_play_pct,
+            "top5_artist_share_pct": None,
         }

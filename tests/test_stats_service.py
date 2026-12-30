@@ -277,6 +277,7 @@ async def test_dashboard_builds_through_cache(cache, service):
         "hourly",
         "daily",
         "heatmap",
+        "client_hourly",
         "history",
         "servers",
         "available_servers",
