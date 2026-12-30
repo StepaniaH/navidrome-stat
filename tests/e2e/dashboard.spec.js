@@ -537,6 +537,17 @@ test("all dashboard locales stay contained at desktop and mobile widths", async 
       await dashboardOverflowReport(page),
       `${locale} narrow dashboard overflow`,
     ).toEqual({ pageOverflow: 0, issues: [] });
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty("letter-spacing", "0.04em");
+    });
+    await settleResponsiveLayout(page);
+    expect(
+      await dashboardOverflowReport(page),
+      `${locale} narrow wide-font dashboard overflow`,
+    ).toEqual({ pageOverflow: 0, issues: [] });
+    await page.evaluate(() => {
+      document.documentElement.style.removeProperty("letter-spacing");
+    });
 
     await page.setViewportSize({ width: 390, height: 844 });
     await settleResponsiveLayout(page);
@@ -1211,6 +1222,8 @@ test("successful first login starts realtime refresh and traps dialog focus", as
   await page.locator("#loginToken").fill("valid-token");
   await page.locator("#loginForm button[type=submit]").click();
   await expect(page.locator("#loginOverlay")).toBeHidden();
+  await expect(page.locator("#loginToken")).toHaveValue("");
+  await expect.poll(() => realtimeRequests).toBeGreaterThanOrEqual(1);
   const afterLogin = realtimeRequests;
   await page.clock.fastForward(10_100);
   await expect.poll(() => realtimeRequests).toBeGreaterThan(afterLogin);
