@@ -347,8 +347,6 @@ class PlaybackSessionTracker:
         wall_delta = (current_time - session["last_active_at"]).total_seconds()
         if wall_delta <= 0 or wall_delta > self.stale_threshold_sec:
             return False, 0.0, 0.0
-        if session.get("active_duration_sec", 0.0) < self.play_threshold_sec:
-            return False, 0.0, 0.0
         track_duration_sec = entry.duration_sec or session.get("track_duration_sec")
         min_drop_ms = max(self.play_threshold_sec * 1000, 30_000)
         if track_duration_sec is not None and track_duration_sec > 0:
@@ -377,6 +375,8 @@ class PlaybackSessionTracker:
             remaining_before_wrap / rate,
             max(0.0, wall_delta - head_sec),
         )
+        if session.get("active_duration_sec", 0.0) + tail_sec < self.play_threshold_sec:
+            return False, 0.0, 0.0
         return True, tail_sec, head_sec
 
     async def process_poll(self, entries, current_time: datetime) -> None:

@@ -153,7 +153,12 @@ function toUrl(filters) {
             (key === 'days' && value === String(DEFAULTS.days))
             || (key === 'relationDimension' && value === DEFAULTS.relationDimension)
         );
-        if (value && !isDefault) {
+        const keepEmpty = (
+            key === 'entityAlbum'
+            && filters.entityType === 'track'
+            && !filters.entityId
+        );
+        if ((value || keepEmpty) && !isDefault) {
             params.set(param, value);
         }
     }

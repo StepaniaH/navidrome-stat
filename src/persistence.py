@@ -206,6 +206,15 @@ async def save_imported_events(events: list[dict], db_path: str | None = None) -
                         event.get("played_at"), cutoff
                     ):
                         continue
+                legacy_key = event.get("legacy_external_event_key")
+                if legacy_key and isinstance(username, str) and username:
+                    async with db.execute(
+                        "SELECT 1 FROM play_history "
+                        "WHERE external_event_key = ? AND username = ? LIMIT 1",
+                        (legacy_key, username),
+                    ) as legacy_cursor:
+                        if await legacy_cursor.fetchone() is not None:
+                            continue
                 played_at = event.get("played_at")
                 cursor = await db.execute(
                     f"""

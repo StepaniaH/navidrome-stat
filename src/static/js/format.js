@@ -84,9 +84,10 @@ export function albumCoverUrl({ sourceId, album, artist = '', size = 300 }) {
 
 /** Open an artist, source-qualified album, or track within the selected statistics scope. */
 export function entityDetailUrl({ type, name, id = '', sourceId = '', artist = '', album = '' }, scope) {
+    const albumValue = album ?? '';
     if (!['artist', 'album', 'track'].includes(type) || !name || name.length > 512
         || (type === 'album' && !sourceId) || sourceId.length > 128
-        || id.length > 128 || artist.length > 512 || album.length > 1024) return null;
+        || id.length > 128 || artist.length > 512 || albumValue.length > 1024) return null;
     const params = new URLSearchParams(buildStatsScopeQuery(scope));
     if (scope.metric === 'plays' || scope.metric === 'listen_time') {
         params.set('metric', scope.metric);
@@ -97,7 +98,7 @@ export function entityDetailUrl({ type, name, id = '', sourceId = '', artist = '
     if (id) params.set('entity_id', id);
     if (sourceId) params.set('entity_source_id', sourceId);
     if (artist) params.set('entity_artist', artist);
-    if (type === 'track' && !id && album) params.set('entity_album', album);
+    if (type === 'track' && !id) params.set('entity_album', albumValue);
     return `/?${params}`;
 }
 

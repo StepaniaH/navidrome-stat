@@ -162,20 +162,19 @@ async def _scan_review_albums(
 
     async with db.execute(
         f"""
-        SELECT COALESCE(source_id, ?), COALESCE(album_id, ''), album, COALESCE(artist, ''),
+        SELECT source_id, album_id, album, artist,
                COUNT(*) AS play_count,
                MAX(played_at_epoch) AS latest_played_at_epoch,
                album_run_candidate(played_at_epoch) AS has_run_candidate
         FROM play_history INDEXED BY idx_play_history_source_album_id_epoch
         WHERE album IS NOT NULL AND album != '' AND ({pred})
-        GROUP BY COALESCE(source_id, ?), COALESCE(album_id, ''), album, COALESCE(artist, '')
+        GROUP BY source_id, album_id, album, artist
         """,
-        [LEGACY_SOURCE_ID, *params, LEGACY_SOURCE_ID],
+        params,
     ) as cursor:
         raw_rows = await cursor.fetchall()
 
     aggregated: dict[tuple[str, str, str, str], list[int]] = {}
-    album_id_variants: dict[tuple[str, str], int] = {}
     has_alias = False
     has_run_candidate = False
     for s_id, aid, alb, art, play_count, latest_ep, run_cand in raw_rows:
@@ -185,11 +184,6 @@ async def _scan_review_albums(
         norm_aid = aid or ""
         if norm_aid:
             key = (norm_src, norm_aid, "", "")
-            pair = (norm_src, norm_aid)
-            count = album_id_variants.get(pair, 0) + 1
-            album_id_variants[pair] = count
-            if count > 1:
-                has_alias = True
         else:
             key = (norm_src, "", alb, art or "")
         cnt = int(play_count or 0)
@@ -198,6 +192,9 @@ async def _scan_review_albums(
         if existing is None:
             aggregated[key] = [cnt, ep]
         else:
+            # Multiple raw index groups collapsed into one album identity
+            # (e.g. renamed album_id or legacy NULL vs '' album_id/artist/source_id).
+            has_alias = True
             existing[0] += cnt
             if ep > existing[1]:
                 existing[1] = ep
@@ -416,7 +413,7 @@ async def _yearly_monthly_leaders_and_unique_artists(
         and not saw_null_epoch
     ):
         month_cols = ", ".join(
-            "SUM(CASE WHEN played_at_epoch >= ? AND played_at_epoch < ? THEN 1 ELSE 0 END)"
+            "COUNT(*) FILTER (WHERE played_at_epoch >= ? AND played_at_epoch < ?)"
             for _ in month_bounds
         )
         bound_params = [val for _, s_ep, e_ep in month_bounds for val in (s_ep, e_ep)]
@@ -478,18 +475,20 @@ async def _yearly_monthly_leaders_and_unique_artists(
             seek_sql = ""
             seek_params = []
 
-        top10_details: dict[str, tuple] = {}
+        single_source = len(distinct_sids) <= 1 and None not in distinct_sids
+        top10_details: dict[str, tuple[str | None, str | None, str | None, int, int]] = {}
         winner_month_meta: dict[tuple[int, str], tuple[str | None, str | None, str | None, int]] = {}
         if top10_names:
             placeholders = ",".join("?" for _ in top10_names)
-            top10_won_indices = [
-                i for i, (name, _) in winners_by_idx.items() if name in top10_name_set
-            ]
+            top10_won_indices = (
+                [
+                    i for i, (name, _) in winners_by_idx.items() if name in top10_name_set
+                ]
+                if single_source
+                else []
+            )
             listen_cols_sql = ""
             listen_bound_params: list = []
-            prov_cols_sql = ""
-            prov_bound_params: list = []
-            prov_expr = _artist_provenance_expr("artist_id")
             if top10_won_indices:
                 listen_cols_sql = ", " + ", ".join(
                     "COALESCE(SUM(CASE WHEN played_at_epoch >= ? AND played_at_epoch < ? "
@@ -501,61 +500,126 @@ async def _yearly_monthly_leaders_and_unique_artists(
                     for idx in top10_won_indices
                     for val in (month_bounds[idx][1], month_bounds[idx][2])
                 ]
-                prov_cols_sql = ", " + ", ".join(
-                    f"MAX(CASE WHEN played_at_epoch >= ? AND played_at_epoch < ? "
-                    f"THEN {prov_expr} END)"
-                    for _ in top10_won_indices
-                )
-                prov_bound_params = [
-                    val
-                    for idx in top10_won_indices
-                    for val in (
-                        month_bounds[idx][1],
-                        month_bounds[idx][2],
+            if distinct_sids and all(distinct_sids):
+                # Every source_id is non-empty: stream GROUP BY source_id, artist in
+                # idx_play_history_source_artist_epoch order with no temp B-Tree sort
+                # and no per-row provenance string concatenation.
+                async with db.execute(
+                    f"""
+                    SELECT
+                        source_id,
+                        artist,
+                        MAX(NULLIF(artist_id, '')),
+                        MAX(NULLIF(album_id, '')),
+                        COALESCE(SUM(listen_duration_sec), 0),
+                        COUNT(DISTINCT (
+                            CASE
+                                WHEN track_id IS NOT NULL AND track_id != '' THEN 'id:' || track_id
+                                ELSE 'legacy:' || COALESCE(title, '') || char(31)
+                                     || COALESCE(artist, '') || char(31) || COALESCE(album, '')
+                            END
+                        ))
+                        {listen_cols_sql}
+                    FROM play_history
+                    WHERE {seek_sql}artist IN ({placeholders}) AND ({pred})
+                    GROUP BY source_id, artist
+                    """,
+                    [
+                        *listen_bound_params,
+                        *seek_params,
+                        *top10_names,
+                        *params,
+                    ],
+                ) as cursor:
+                    per_artist_best: dict[str, tuple[int, str, str]] = {}
+                    per_artist_totals: dict[str, list[int]] = {}
+                    per_artist_won: dict[str, list[int]] = {}
+                    for row in await cursor.fetchall():
+                        norm_src = row[0] or LEGACY_SOURCE_ID
+                        name = row[1]
+                        max_art_id = row[2]
+                        max_alb_id = row[3]
+                        if max_art_id:
+                            cand = (2, max_art_id, norm_src)
+                        elif max_alb_id:
+                            cand = (1, max_alb_id, norm_src)
+                        else:
+                            cand = (0, "", norm_src)
+                        prev_cand = per_artist_best.get(name)
+                        if prev_cand is None or cand > prev_cand:
+                            per_artist_best[name] = cand
+                        totals = per_artist_totals.get(name)
+                        if totals is None:
+                            per_artist_totals[name] = [int(row[4] or 0), int(row[5] or 0)]
+                        else:
+                            totals[0] += int(row[4] or 0)
+                            totals[1] += int(row[5] or 0)
+                        if top10_won_indices:
+                            won_list = per_artist_won.get(name)
+                            if won_list is None:
+                                per_artist_won[name] = [
+                                    int(row[6 + pos] or 0) for pos in range(len(top10_won_indices))
+                                ]
+                            else:
+                                for pos in range(len(top10_won_indices)):
+                                    won_list[pos] += int(row[6 + pos] or 0)
+                    for name, (tier, art_or_alb, resolved_src) in per_artist_best.items():
+                        art_id = art_or_alb if tier == 2 else None
+                        cover_id = art_or_alb if tier in (1, 2) else None
+                        lsec, utracks = per_artist_totals[name]
+                        top10_details[name] = (art_id, cover_id, resolved_src, lsec, utracks)
+                        if top10_won_indices:
+                            won_list = per_artist_won[name]
+                            for pos, idx in enumerate(top10_won_indices):
+                                if winners_by_idx[idx][0] == name:
+                                    winner_month_meta[(idx, name)] = (
+                                        art_id,
+                                        cover_id,
+                                        resolved_src,
+                                        won_list[pos],
+                                    )
+            else:
+                async with db.execute(
+                    f"""
+                    SELECT
+                        artist,
+                        {_artist_provenance_sql("artist_id")},
+                        COALESCE(SUM(listen_duration_sec), 0),
+                        {_ARTIST_UNIQUE_TRACKS_SQL}
+                        {listen_cols_sql}
+                    FROM play_history
+                    WHERE {seek_sql}artist IN ({placeholders}) AND ({pred})
+                    GROUP BY artist
+                    """,
+                    [
                         LEGACY_SOURCE_ID,
                         LEGACY_SOURCE_ID,
                         LEGACY_SOURCE_ID,
-                    )
-                ]
-            won_count = len(top10_won_indices)
-            async with db.execute(
-                f"""
-                SELECT
-                    artist,
-                    {_artist_provenance_sql("artist_id")},
-                    COALESCE(SUM(listen_duration_sec), 0),
-                    {_ARTIST_UNIQUE_TRACKS_SQL}
-                    {listen_cols_sql}
-                    {prov_cols_sql}
-                FROM play_history
-                WHERE {seek_sql}artist IN ({placeholders}) AND ({pred})
-                GROUP BY artist
-                """,
-                [
-                    LEGACY_SOURCE_ID,
-                    LEGACY_SOURCE_ID,
-                    LEGACY_SOURCE_ID,
-                    LEGACY_SOURCE_ID,
-                    *listen_bound_params,
-                    *prov_bound_params,
-                    *seek_params,
-                    *top10_names,
-                    *params,
-                ],
-            ) as cursor:
-                for row in await cursor.fetchall():
-                    top10_details[row[0]] = row
-                    for pos, idx in enumerate(top10_won_indices):
-                        if winners_by_idx[idx][0] == row[0]:
-                            m_art_id, m_cover_id, m_src_id = _unpack_artist_provenance(
-                                row[4 + won_count + pos]
-                            )
-                            winner_month_meta[(idx, row[0])] = (
-                                m_art_id,
-                                m_cover_id,
-                                m_src_id,
-                                int(row[4 + pos] or 0),
-                            )
+                        LEGACY_SOURCE_ID,
+                        *listen_bound_params,
+                        *seek_params,
+                        *top10_names,
+                        *params,
+                    ],
+                ) as cursor:
+                    for row in await cursor.fetchall():
+                        art_id, cover_id, resolved_src = _unpack_artist_provenance(row[1])
+                        top10_details[row[0]] = (
+                            art_id,
+                            cover_id,
+                            resolved_src,
+                            int(row[2] or 0),
+                            int(row[3] or 0),
+                        )
+                        if top10_won_indices:
+                            for pos, idx in enumerate(top10_won_indices):
+                                if winners_by_idx[idx][0] == row[0]:
+                                    winner_month_meta[(idx, row[0])] = (
+                                        art_id,
+                                        cover_id,
+                                        resolved_src,
+                                        int(row[4 + pos] or 0),
+                                    )
 
         for idx, (name, _) in winners_by_idx.items():
             if (idx, name) in winner_month_meta:
@@ -622,8 +686,8 @@ async def _yearly_monthly_leaders_and_unique_artists(
         top_artists = []
         for name, cnt in top10_artists:
             detail = top10_details.get(name)
-            art_id, cover_id, resolved_src = _unpack_artist_provenance(
-                detail[1] if detail else None
+            art_id, cover_id, resolved_src, lsec, utracks = (
+                detail if detail is not None else (None, None, None, 0, 0)
             )
             top_artists.append({
                 "artist": name,
@@ -632,9 +696,9 @@ async def _yearly_monthly_leaders_and_unique_artists(
                 "cover_art_id": cover_id,
                 "source_id": resolved_src,
                 "count": cnt,
-                "total_listen_sec": int(detail[2] or 0) if detail else 0,
+                "total_listen_sec": lsec,
                 "value": cnt,
-                "unique_tracks": int(detail[3] or 0) if detail else 0,
+                "unique_tracks": utracks,
             })
         return leaders, unique_artists, top_artists
 
@@ -988,15 +1052,15 @@ async def get_review_summary(
                         if epoch_key in straddling_buckets:
                             continue
                         if epoch_key not in bucket_local_cache:
-                            if bucket_straddles_offset_transition(
-                                epoch_key, bucket_seconds, tz_obj
-                            ):
-                                straddling_buckets.add(epoch_key)
-                                continue
                             try:
                                 local = datetime.fromtimestamp(epoch_key, tz_obj)
                             except (OSError, OverflowError, ValueError):
                                 local = None
+                            if local is not None and bucket_straddles_offset_transition(
+                                epoch_key, bucket_seconds, tz_obj, start_dt=local
+                            ):
+                                straddling_buckets.add(epoch_key)
+                                continue
                             bucket_local_cache[epoch_key] = local
                         else:
                             local = bucket_local_cache[epoch_key]

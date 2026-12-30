@@ -74,6 +74,7 @@ class ListenBrainzPlayingNowStore:
         source_id: str,
         username: str,
         *,
+        track_id: str | None = None,
         title: str | None = None,
         artist: str | None = None,
         played_at: datetime | None = None,
@@ -83,19 +84,35 @@ class ListenBrainzPlayingNowStore:
             existing = self._entries.get(key)
             if existing is None:
                 return
-            if title is None and artist is None and played_at is None:
+            if track_id is None and title is None and artist is None and played_at is None:
                 self._entries.pop(key, None)
                 return
             _expires, current = existing
-            same_track = (
-                title is not None
-                and artist is not None
-                and str(current.get("title") or "").strip().casefold() == title.strip().casefold()
-                and str(current.get("artist") or "").strip().casefold() == artist.strip().casefold()
+            current_track_id = str(current.get("track_id") or "").strip()
+            incoming_track_id = str(track_id or "").strip()
+            current_explicit = bool(
+                current_track_id and not current_track_id.startswith("listenbrainz:")
             )
-            if same_track:
-                self._entries.pop(key, None)
-                return
+            incoming_explicit = bool(
+                incoming_track_id and not incoming_track_id.startswith("listenbrainz:")
+            )
+            if current_explicit and incoming_explicit:
+                if current_track_id == incoming_track_id:
+                    self._entries.pop(key, None)
+                    return
+                different_recording = True
+            else:
+                different_recording = False
+            if not different_recording:
+                same_track = (
+                    title is not None
+                    and artist is not None
+                    and str(current.get("title") or "").strip().casefold() == title.strip().casefold()
+                    and str(current.get("artist") or "").strip().casefold() == artist.strip().casefold()
+                )
+                if same_track:
+                    self._entries.pop(key, None)
+                    return
             stored_at = current.get("first_seen_at")
             if (
                 played_at is not None
@@ -317,17 +334,19 @@ def _parse_event(
     played_at = datetime.fromtimestamp(listened_at, tz=timezone.utc).isoformat(
         timespec="seconds"
     )
-    return {
-        "external_event_key": _event_key(
-            config=config,
-            username=username,
-            listened_at=listened_at,
-            artist=artist,
-            title=title,
-            track_id=track_id,
-            album=album,
-            album_id=album_id,
-        ),
+    event_key = _event_key(
+        config=config,
+        username=username,
+        listened_at=listened_at,
+        artist=artist,
+        title=title,
+        track_id=track_id,
+        album=album,
+        album_id=album_id,
+    )
+    folded_username = username.casefold()
+    event: dict[str, Any] = {
+        "external_event_key": event_key,
         "played_at": played_at,
         "username": username,
         "client_name": client_name,
@@ -345,6 +364,18 @@ def _parse_event(
         "source_id": config.source_id,
         "source_name": config.source_name,
     }
+    if folded_username != username:
+        event["legacy_external_event_key"] = _event_key(
+            config=config,
+            username=folded_username,
+            listened_at=listened_at,
+            artist=artist,
+            title=title,
+            track_id=track_id,
+            album=album,
+            album_id=album_id,
+        )
+    return event
 
 
 def parse_submission(

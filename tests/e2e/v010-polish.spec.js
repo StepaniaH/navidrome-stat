@@ -919,3 +919,193 @@ test("settings clears one-time viewer token on revoke/401, redirects viewer logi
   await page.locator("#loginForm button[type=submit]").click();
   await expect(page).toHaveURL(/\/$/);
 });
+
+test("Stage C: Share Card async export cancels on dialog close / user switch, and ID-less empty-album track forwards album=", async ({
+  page,
+}) => {
+  // 1. Share Card async export snapshot isolation (download & copy cancelled if dialog closed & user switched mid-cover-load)
+  let releaseAliceCover;
+  const aliceCoverBlocked = new Promise((resolve) => {
+    releaseAliceCover = resolve;
+  });
+  let aliceCoverRequested;
+  const aliceCoverRequestedPromise = new Promise((resolve) => {
+    aliceCoverRequested = resolve;
+  });
+
+  await page.addInitScript(() => {
+    window.__shareDownloads = [];
+    window.__clipboardWrites = 0;
+    const origClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function patchedClick(...args) {
+      if (this.download) {
+        window.__shareDownloads.push({ download: this.download, href: this.href });
+        return;
+      }
+      return origClick.apply(this, args);
+    };
+    window.ClipboardItem = class FakeClipboardItem {
+      constructor(items) {
+        this.items = items;
+      }
+    };
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        write: async () => {
+          window.__clipboardWrites += 1;
+        },
+      },
+    });
+  });
+
+  await page.route("**/api/auth/status", (r) => r.fulfill({ json: { auth_required: false } }));
+  await page.route("**/api/stats/users*", (r) => r.fulfill({ json: { users: ["alice", "bob"] } }));
+  await page.route("**/api/stats/servers*", (r) => r.fulfill({ json: [] }));
+  await page.route("**/api/servers", (r) => r.fulfill({ json: [] }));
+  await page.route("**/api/coverart*", async (route) => {
+    const u = new URL(route.request().url());
+    if (u.searchParams.get("id") === "al-alice-slow") {
+      aliceCoverRequested();
+      await aliceCoverBlocked;
+    }
+    return route.fulfill({ status: 200, contentType: "image/png", body: RED_PNG });
+  });
+  await page.route("**/api/stats/review*", (route) => {
+    const u = new URL(route.request().url());
+    const user = u.searchParams.get("username") || "alice";
+    return route.fulfill({
+      json: makeReview({
+        username: user,
+        top_albums: [
+          {
+            name: user === "bob" ? "Bob Secret Album" : "Alice Slow Album",
+            artist: user === "bob" ? "Bob Artist" : "Alice Artist",
+            album_id: user === "bob" ? "al-bob" : "al-alice-slow",
+            cover_art_id: user === "bob" ? "al-bob" : "al-alice-slow",
+            source_id: "srv-prague",
+            unique_tracks: 4,
+            count: 50,
+            total_listen_sec: 15000,
+            value: 50,
+          },
+        ],
+        top_artists: [],
+        top_tracks: [],
+      }),
+    });
+  });
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/review?year=2026&username=alice&timezone=UTC");
+  await expect(page.locator("#reviewContent")).toBeVisible();
+
+  await page.locator("#reviewShareButton").click();
+  await expect(page.locator("#reviewShareDialog")).toBeVisible();
+  await aliceCoverRequestedPromise;
+
+  // Enable includeUsername on Alice's share card, start Download while cover is still loading
+  await page.locator("#reviewShareShowUser").check();
+  await page.locator("#reviewShareDownload").click();
+  // Also start Copy while cover is still loading, then close dialog and switch to Bob before cover resolves
+  await page.locator("#reviewShareCopy").click();
+  await page.locator("#reviewShareClose").click();
+  await expect(page.locator("#reviewShareDialog")).toBeHidden();
+
+  await page.locator("#reviewUserButton").click();
+  await page.locator("#reviewUserMenu [role='option']", { hasText: "bob" }).click();
+  await expect(page.locator("#reviewScope")).toContainText("bob");
+
+  // Now unblock Alice's slow cover request and give microtasks/toBlob a chance to run
+  releaseAliceCover();
+  await page.waitForTimeout(150);
+
+  // Neither Download nor Copy may fire after closing the dialog / switching to Bob!
+  expect(await page.evaluate(() => window.__shareDownloads)).toEqual([]);
+  expect(await page.evaluate(() => window.__clipboardWrites)).toBe(0);
+
+  // 2. ID-less empty-album track on Dashboard forwards entity_album= in URL and album= to /api/stats/entity-detail
+  const entityDetailRequests = [];
+  await page.route("**/api/stats/collection-status*", (r) =>
+    r.fulfill({ json: { status: "live", mixed_collection: false } }),
+  );
+  await page.route("**/api/diagnostics", (r) => r.fulfill({ json: { history_record_count: 10 } }));
+  await page.route("**/api/stats/now-playing*", (r) => r.fulfill({ json: [] }));
+  await page.route("**/api/stats/relations*", (r) =>
+    r.fulfill({
+      json: {
+        dimension: "artist",
+        metric: "plays",
+        grain: "day",
+        comparison_available: false,
+        duration_coverage_pct: 100,
+        reported_duration_pct: 100,
+        scatter: [],
+        trend: [],
+        matrix: [],
+        comparison: [],
+      },
+    }),
+  );
+  await page.route("**/api/stats/dashboard*", (r) =>
+    r.fulfill({
+      json: {
+        ...BASE_DASHBOARD,
+        top_tracks: [
+          {
+            track_id: "",
+            title: "Loose Recording",
+            artist: "Solo Artist",
+            album: "",
+            album_id: "",
+            cover_art_id: "",
+            source_id: "srv-prague",
+            source_name: "Prague HiFi",
+            count: 7,
+            total_listen_sec: 1400,
+            value: 7,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/stats/entity-detail*", (route) => {
+    entityDetailRequests.push(new URL(route.request().url()));
+    return route.fulfill({
+      json: {
+        entity_type: "track",
+        name: "Loose Recording",
+        artist: "Solo Artist",
+        album: null,
+        entity_id: null,
+        entity_source_id: "srv-prague",
+        metric: "plays",
+        total_plays: 7,
+        total_listen_sec: 1400,
+        duration_quality: "reported",
+        unique_tracks: 1,
+        average_listen_sec: 200,
+        first_played_at: "2026-07-01T10:00:00+00:00",
+        last_played_at: "2026-07-01T10:00:00+00:00",
+        current_rank: 1,
+        previous_rank: null,
+        rank_change: null,
+        comparison_available: false,
+        trend: [],
+        top_tracks: [],
+        recent_plays: [],
+      },
+    });
+  });
+
+  await page.goto("/");
+  await page.locator("#topTracksChart button.ranking-row").first().click();
+  await expect(page.locator("#entityDetailLayer")).toBeVisible();
+  await expect.poll(() => entityDetailRequests.length).toBeGreaterThanOrEqual(1);
+  const currentUrl = new URL(page.url());
+  expect(currentUrl.searchParams.has("entity_album")).toBe(true);
+  expect(currentUrl.searchParams.get("entity_album")).toBe("");
+  const detailParams = entityDetailRequests[entityDetailRequests.length - 1].searchParams;
+  expect(detailParams.has("album")).toBe(true);
+  expect(detailParams.get("album")).toBe("");
+});

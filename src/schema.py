@@ -426,22 +426,32 @@ async def _encrypt_saved_credentials(db: aiosqlite.Connection, db_path: str) -> 
         await set_meta_value(db, "source_password", encrypt(fallback, key))
 
 
+_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL = (
+    "CASE "
+    "WHEN NEW.played_at GLOB '*[+-][0-9][0-9][0-9][0-9]' "
+    "THEN unixepoch(substr(NEW.played_at, 1, length(NEW.played_at) - 2) "
+    "|| ':' || substr(NEW.played_at, -2)) "
+    "ELSE unixepoch(NEW.played_at) "
+    "END"
+)
+
+
 async def _recreate_played_at_epoch_triggers_for_table(
     db: aiosqlite.Connection,
     table: str,
 ) -> None:
-    """Keep played_at_epoch synced without clobbering Python-parsed compact offsets."""
+    """Keep played_at_epoch synced, normalizing compact [+-]HHMM offsets."""
     await db.execute(f"DROP TRIGGER IF EXISTS trg_{table}_played_at_epoch_insert")
     await db.execute(f"DROP TRIGGER IF EXISTS trg_{table}_played_at_epoch_update")
     await db.execute(f"""
         CREATE TRIGGER trg_{table}_played_at_epoch_insert
         AFTER INSERT ON {table}
         FOR EACH ROW
-        WHEN unixepoch(NEW.played_at) IS NOT NULL
-         AND NEW.played_at_epoch IS NOT unixepoch(NEW.played_at)
+        WHEN ({_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL}) IS NOT NULL
+         AND NEW.played_at_epoch IS NOT ({_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL})
         BEGIN
             UPDATE {table}
-            SET played_at_epoch = unixepoch(NEW.played_at)
+            SET played_at_epoch = ({_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL})
             WHERE id = NEW.id;
         END
     """)
@@ -449,11 +459,11 @@ async def _recreate_played_at_epoch_triggers_for_table(
         CREATE TRIGGER trg_{table}_played_at_epoch_update
         AFTER UPDATE OF played_at ON {table}
         FOR EACH ROW
-        WHEN unixepoch(NEW.played_at) IS NOT NULL
-         AND NEW.played_at_epoch IS NOT unixepoch(NEW.played_at)
+        WHEN ({_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL}) IS NOT NULL
+         AND NEW.played_at_epoch IS NOT ({_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL})
         BEGIN
             UPDATE {table}
-            SET played_at_epoch = unixepoch(NEW.played_at)
+            SET played_at_epoch = ({_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL})
             WHERE id = NEW.id;
         END
     """)

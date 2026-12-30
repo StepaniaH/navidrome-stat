@@ -12,13 +12,13 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+from datetime import datetime, timezone
 from weakref import WeakKeyDictionary
 
 from src.auth import current_access_context
 from src.config import env_int
 from src.dashboard_cache import (
     DashboardSnapshotCache,
-    _extract_event_year,
     dashboard_snapshot_cache,
 )
 from src.persistence import save_imported_events, save_play_attempt, save_play_session
@@ -35,6 +35,7 @@ from src.stats_query_relations import RelationDimension
 from src.stats_query_timeline import empty_client_hourly
 from src.stats_read_repository import StatsReadRepository, stats_read_repository
 from src.stats_scope import StatsScope
+from src.windows import _played_at_to_local_datetime
 
 logger = logging.getLogger(__name__)
 
@@ -162,11 +163,28 @@ class StatsService:
         by_year: dict[int, str] = {}
         for event in events:
             raw = event.get("played_at")
-            event_year = _extract_event_year(raw)
-            if event_year is None or not isinstance(raw, str):
+            if isinstance(raw, datetime):
+                utc_dt = (
+                    raw.replace(tzinfo=timezone.utc)
+                    if raw.tzinfo is None
+                    else raw.astimezone(timezone.utc)
+                )
+            elif isinstance(raw, str):
+                utc_dt = _played_at_to_local_datetime(raw, timezone.utc)
+            else:
                 return None
-            if event_year not in by_year:
-                by_year[event_year] = raw
+            if utc_dt is None:
+                return None
+            if (utc_dt.month == 1 and utc_dt.day <= 2) or (
+                utc_dt.month == 12 and utc_dt.day >= 30
+            ):
+                candidate_years = (utc_dt.year - 1, utc_dt.year, utc_dt.year + 1)
+            else:
+                candidate_years = (utc_dt.year,)
+            for cand_year in candidate_years:
+                if 1 <= cand_year <= 9999 and cand_year not in by_year:
+                    # Mid-year UTC instant resolves to cand_year in every IANA timezone.
+                    by_year[cand_year] = f"{cand_year:04d}-06-15T12:00:00+00:00"
         return list(by_year.values()) if by_year else None
 
     async def record_session(self, session: dict) -> None:

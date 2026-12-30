@@ -130,6 +130,19 @@ test("track detail identity is accepted with or without a source id", () => {
     new URL(globalThis.__lastUrl, "https://example.test").searchParams.get("entity_album"),
     "Miniatures",
   );
+
+  const emptyAlbumTrack = setFilters({
+    entityType: "track",
+    entityName: "Humoresque",
+    entityId: "",
+    entitySourceId: "srv-prague",
+    entityArtist: "Antonin Dvorak",
+    entityAlbum: "",
+  });
+  assert.equal(emptyAlbumTrack.entityAlbum, "");
+  const emptyAlbumUrl = new URL(globalThis.__lastUrl, "https://example.test");
+  assert.equal(emptyAlbumUrl.searchParams.has("entity_album"), true);
+  assert.equal(emptyAlbumUrl.searchParams.get("entity_album"), "");
 });
 
 test("client detail identity is excluded from shareable URL state", () => {

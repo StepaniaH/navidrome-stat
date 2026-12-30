@@ -547,8 +547,8 @@ export function createEntityDetail({
                 if (identity.id) params.set('entity_id', identity.id);
                 if (identity.sourceId) params.set('entity_source_id', identity.sourceId);
                 if (identity.artist) params.set('artist', identity.artist);
-                if (identity.type === 'track' && !identity.id && identity.album) {
-                    params.set('album', identity.album);
+                if (identity.type === 'track' && !identity.id) {
+                    params.set('album', identity.album ?? '');
                 }
                 response = await apiFetch(`/api/stats/entity-detail?${params}`, {
                     signal: controller.signal,

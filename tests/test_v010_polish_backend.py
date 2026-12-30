@@ -1496,3 +1496,708 @@ def test_dockerfile_sets_database_url_and_instance_lock_supports_windows_branch(
     finally:
         monkeypatch.undo()
         importlib.reload(lock_module)
+
+
+# ── 4. Stage C: 1M-Row Query Plan & Delta-Review Edge-Case Closure ─────────────
+
+
+@pytest.mark.asyncio
+async def test_scan_review_albums_streams_covering_index_without_temp_btree(polish_db):
+    await save_play_session(
+        _play("2026-04-01T10:00:00+00:00", session_id="plan-1", album="Plan LP"),
+        db_path=polish_db,
+    )
+    with sqlite3.connect(polish_db) as conn:
+        plan_rows = conn.execute(
+            """
+            EXPLAIN QUERY PLAN
+            SELECT source_id, album_id, album, artist,
+                   COUNT(*), MAX(played_at_epoch)
+            FROM play_history INDEXED BY idx_play_history_source_album_id_epoch
+            WHERE album IS NOT NULL AND album != ''
+              AND (played_at_epoch >= 1767225600 AND played_at_epoch < 1798761600)
+            GROUP BY source_id, album_id, album, artist
+            """
+        ).fetchall()
+    details = " ".join(str(row[3]) for row in plan_rows)
+    assert "idx_play_history_source_album_id_epoch" in details
+    assert "USE TEMP B-TREE FOR GROUP BY" not in details
+
+    # Verify review_queries._scan_review_albums itself uses native index GROUP BY (no COALESCE)
+    import inspect
+
+    src = inspect.getsource(review_queries_module._scan_review_albums)
+    assert "GROUP BY source_id, album_id, album, artist" in src
+    assert "GROUP BY COALESCE(" not in src
+
+    # Verify bucket_straddles_offset_transition fast-returns False for ZoneInfo("UTC")
+    from zoneinfo import ZoneInfo
+
+    from src.windows import bucket_straddles_offset_transition
+
+    assert bucket_straddles_offset_transition(1700000000, 3600, ZoneInfo("UTC")) is False
+
+
+@pytest.mark.asyncio
+async def test_listenbrainz_pre_upgrade_case_folded_event_key_retry_compat(
+    polish_db, monkeypatch
+):
+    from src.listenbrainz_ingest import _event_key, _track_identity
+
+    monkeypatch.setenv("LISTENBRAINZ_INGEST_TOKEN", "lb-upgrade-secret")
+    headers = {"Authorization": "Token lb-upgrade-secret"}
+    cfg = ListenBrainzIngestConfig(
+        token="lb-upgrade-secret",
+        username=None,
+        source_id="listenbrainz",
+        source_name="ListenBrainz receiver",
+    )
+    now_ts = int(datetime.now(timezone.utc).timestamp()) - 600
+    tid = _track_identity("Composer", "Sonata", {})
+    legacy_key_same_user = _event_key(
+        config=cfg,
+        username="alice",  # pre-upgrade code used username.casefold()
+        listened_at=now_ts,
+        artist="Composer",
+        title="Sonata",
+        track_id=tid,
+        album="Works",
+        album_id=None,
+    )
+    legacy_key_other_user = _event_key(
+        config=cfg,
+        username="alice",
+        listened_at=now_ts + 60,
+        artist="Composer",
+        title="Sonata",
+        track_id=tid,
+        album="Works",
+        album_id=None,
+    )
+    with sqlite3.connect(polish_db) as conn:
+        # Row 1: pre-upgrade Alice stored with case-folded key & username='Alice'
+        conn.execute(
+            """
+            INSERT INTO play_history (
+                played_at, played_at_epoch, username, track_id, title, artist, album,
+                listen_duration_sec, source, source_id, source_name, external_event_key
+            ) VALUES (?, ?, 'Alice', ?, 'Sonata', 'Composer', 'Works',
+                      200, 'listenbrainz', 'listenbrainz', 'ListenBrainz receiver', ?)
+            """,
+            (
+                datetime.fromtimestamp(now_ts, tz=timezone.utc).isoformat(timespec="seconds"),
+                now_ts,
+                tid,
+                legacy_key_same_user,
+            ),
+        )
+        # Row 2: pre-upgrade lowercase 'alice' stored with case-folded key & username='alice'
+        conn.execute(
+            """
+            INSERT INTO play_history (
+                played_at, played_at_epoch, username, track_id, title, artist, album,
+                listen_duration_sec, source, source_id, source_name, external_event_key
+            ) VALUES (?, ?, 'alice', ?, 'Sonata', 'Composer', 'Works',
+                      200, 'listenbrainz', 'listenbrainz', 'ListenBrainz receiver', ?)
+            """,
+            (
+                datetime.fromtimestamp(now_ts + 60, tz=timezone.utc).isoformat(timespec="seconds"),
+                now_ts + 60,
+                tid,
+                legacy_key_other_user,
+            ),
+        )
+        conn.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # 1. Retry for exact same user 'Alice' -> deduplicated against pre-upgrade key
+        retry_same = await client.post(
+            "/1/submit-listens",
+            headers=headers,
+            json={
+                "listen_type": "single",
+                "payload": [
+                    {
+                        "user_name": "Alice",
+                        "listened_at": now_ts,
+                        "track_metadata": {
+                            "artist_name": "Composer",
+                            "track_name": "Sonata",
+                            "release_name": "Works",
+                        },
+                    }
+                ],
+            },
+        )
+        assert retry_same.status_code == 200
+        assert retry_same.json()["inserted"] == 0
+        assert retry_same.json()["duplicates"] == 1
+
+        # 2. Different user 'Alice' submitting same timestamp/track as existing lowercase 'alice'
+        #    MUST NOT be blocked by 'alice''s legacy key
+        distinct_user = await client.post(
+            "/1/submit-listens",
+            headers=headers,
+            json={
+                "listen_type": "single",
+                "payload": [
+                    {
+                        "user_name": "Alice",
+                        "listened_at": now_ts + 60,
+                        "track_metadata": {
+                            "artist_name": "Composer",
+                            "track_name": "Sonata",
+                            "release_name": "Works",
+                        },
+                    }
+                ],
+            },
+        )
+        assert distinct_user.status_code == 200
+        assert distinct_user.json()["inserted"] == 1
+        assert distinct_user.json()["duplicates"] == 0
+
+
+@pytest.mark.asyncio
+async def test_backup_streaming_cleans_up_temp_file_even_on_invalid_range_header(
+    polish_db, monkeypatch
+):
+    await save_play_session(
+        _play("2026-06-01T10:00:00+00:00", session_id="bk-range"),
+        db_path=polish_db,
+    )
+    created_paths: list[Path] = []
+    orig_create = backup_module.create_online_backup_file
+
+    async def spy_create(*args, **kwargs):
+        path, filename = await orig_create(*args, **kwargs)
+        created_paths.append(path)
+        assert path.is_file()
+        return path, filename
+
+    monkeypatch.setattr("src.routes.privacy.create_online_backup_file", spy_create)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Previously FileResponse returned 416 and skipped BackgroundTask, leaking the archive!
+        resp = await client.get(
+            "/api/privacy/backup?include_secret_key=true",
+            headers={"Range": "bytes=999999999-"},
+        )
+    assert resp.status_code == 200
+    assert len(created_paths) == 1
+    assert not created_paths[0].exists(), "Temp backup leaked on unsatisfiable Range header!"
+    with tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        assert "navidrome_stats.db" in tar.getnames()
+
+
+@pytest.mark.asyncio
+async def test_short_track_four_consecutive_35s_loops_every_10s_finalize_as_four_35s_plays():
+    recorded: list[int] = []
+
+    async def on_save(payload: dict):
+        if payload.get("finalized"):
+            recorded.append(int(payload["duration_sec"]))
+
+    tracker = PlaybackSessionTracker(
+        on_save,
+        play_threshold_sec=30,
+        stale_threshold_sec=30,
+        supports_playback_report=True,
+    )
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+    def obs(pos_ms: int, *, state: str = "playing"):
+        return [
+            {
+                "playerId": "p-short",
+                "id": "tr-35",
+                "username": "alice",
+                "playerName": "Feishin",
+                "title": "Short Loop",
+                "artist": "Artist",
+                "album": "Album",
+                "duration": 35,
+                "positionMs": pos_ms,
+                "playbackRate": 1.0,
+                "state": state,
+            }
+        ]
+
+    # Sample every 10s across 4 full 35-second loops (total 140s):
+    # t=0:0, t=10:10, t=20:20, t=30:30,
+    # t=40:5 (wrap #1 -> 35s), t=50:15, t=60:25, t=70:0 (wrap #2 -> 35s),
+    # t=80:10, t=90:20, t=100:30, t=110:5 (wrap #3 -> 35s),
+    # t=120:15, t=130:25, t=140:0 (wrap #4 -> 35s), then stopped.
+    for sec in range(0, 141, 10):
+        pos_ms = (sec % 35) * 1000
+        await tracker.process_poll(obs(pos_ms), t0 + timedelta(seconds=sec))
+    await tracker.process_poll(obs(0, state="stopped"), t0 + timedelta(seconds=141))
+
+    assert recorded == [35, 35, 35, 35]
+
+
+@pytest.mark.asyncio
+async def test_sqlite_compact_offset_trigger_updates_played_at_epoch_on_update(polish_db):
+    await save_play_session(
+        _play("2023-01-01T10:00:00+00:00", session_id="upd-trig", track_id="tr-ut"),
+        db_path=polish_db,
+    )
+    with sqlite3.connect(polish_db) as conn:
+        old_epoch = conn.execute(
+            "SELECT played_at_epoch FROM play_history WHERE session_id = 'upd-trig'"
+        ).fetchone()[0]
+        assert old_epoch == 1672567200
+
+        conn.execute(
+            "UPDATE play_history SET played_at = '2023-06-15T12:30:00+0000' "
+            "WHERE session_id = 'upd-trig'"
+        )
+        conn.commit()
+        new_epoch = conn.execute(
+            "SELECT played_at_epoch FROM play_history WHERE session_id = 'upd-trig'"
+        ).fetchone()[0]
+        assert new_epoch == 1686832200
+
+        # Also test negative non-zero compact offset on play_attempts INSERT and UPDATE
+        conn.execute(
+            """
+            INSERT INTO play_attempts (
+                played_at, username, track_id, title, artist, album,
+                duration_sec, outcome, source_id, source_name
+            ) VALUES ('2023-01-01T11:20:00-0530', 'alice', 'tr-a', 'T', 'A', 'Al',
+                      10, 'short_play', 'srv-1', 'Server 1')
+            """
+        )
+        att_id, att_ep1 = conn.execute(
+            "SELECT id, played_at_epoch FROM play_attempts ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        assert att_ep1 == 1672591800
+
+        conn.execute(
+            "UPDATE play_attempts SET played_at = '2023-06-15T12:30:00+0200' WHERE id = ?",
+            (att_id,),
+        )
+        conn.commit()
+        att_ep2 = conn.execute(
+            "SELECT played_at_epoch FROM play_attempts WHERE id = ?", (att_id,)
+        ).fetchone()[0]
+        assert att_ep2 == 1686825000
+
+
+@pytest.mark.asyncio
+async def test_viewer_coverart_album_text_fallback_checks_artist_in_history_and_now_playing(
+    polish_db, monkeypatch
+):
+    monkeypatch.setenv("STATS_API_TOKEN", "admin-ca-art")
+    monkeypatch.setenv("STATS_READ_ONLY_TOKEN", "viewer-alice-art")
+    monkeypatch.setenv("STATS_READ_ONLY_USERNAME", "alice")
+
+    await save_play_session(
+        _play(
+            "2026-06-01T10:00:00+00:00",
+            session_id="ca-art-a",
+            username="alice",
+            album="Greatest Hits",
+            artist="Alice Band",
+        ),
+        db_path=polish_db,
+    )
+    await save_play_session(
+        _play(
+            "2026-06-01T10:05:00+00:00",
+            session_id="ca-art-b",
+            username="bob",
+            album="Greatest Hits",
+            artist="Bob Secret Band",
+        ),
+        db_path=polish_db,
+    )
+    playing_now_store.set(
+        {
+            "username": "alice",
+            "title": "Live Track",
+            "artist": "Alice Live",
+            "album": "Shared Live LP",
+            "source_id": "srv-1",
+            "source_name": "Server 1",
+            "first_seen_at": datetime.now(timezone.utc),
+        }
+    )
+
+    monkeypatch.setattr(stats_routes.cover_art_service, "load", AsyncMock(return_value=None))
+    load_album = AsyncMock(return_value=(b"\x89PNG\r\n\x1a\nfake", "image/png"))
+    monkeypatch.setattr(stats_routes.cover_art_service, "load_album", load_album)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = {"Authorization": "Bearer viewer-alice-art"}
+
+        # Same album title, different artist owned by Bob -> DENIED
+        denied_hist = await client.get(
+            "/api/coverart",
+            params={
+                "source_id": "srv-1",
+                "id": "miss",
+                "album": "Greatest Hits",
+                "artist": "Bob Secret Band",
+            },
+            headers=headers,
+        )
+        assert denied_hist.status_code == 404
+        load_album.assert_not_awaited()
+
+        # Same live album title, different artist -> DENIED
+        denied_live = await client.get(
+            "/api/coverart",
+            params={
+                "source_id": "srv-1",
+                "id": "miss",
+                "album": "Shared Live LP",
+                "artist": "Bob Live",
+            },
+            headers=headers,
+        )
+        assert denied_live.status_code == 404
+        load_album.assert_not_awaited()
+
+        # Matching album + artist in history -> ALLOWED
+        ok_hist = await client.get(
+            "/api/coverart",
+            params={
+                "source_id": "srv-1",
+                "id": "miss",
+                "album": "Greatest Hits",
+                "artist": "Alice Band",
+            },
+            headers=headers,
+        )
+        assert ok_hist.status_code == 200
+
+        # Matching album + artist in active_now_playing -> ALLOWED
+        ok_live = await client.get(
+            "/api/coverart",
+            params={
+                "source_id": "srv-1",
+                "id": "miss",
+                "album": "Shared Live LP",
+                "artist": "Alice Live",
+            },
+            headers=headers,
+        )
+        assert ok_live.status_code == 200
+        assert load_album.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_listenbrainz_playing_now_clear_respects_distinct_recording_ids(
+    polish_db, monkeypatch
+):
+    monkeypatch.setenv("LISTENBRAINZ_INGEST_TOKEN", "lb-recid-secret")
+    headers = {"Authorization": "Token lb-recid-secret"}
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Active playing_now is live recording (rec-live) of "Echoes" by "Composer"
+        assert (
+            await client.post(
+                "/1/submit-listens",
+                headers=headers,
+                json={
+                    "listen_type": "playing_now",
+                    "payload": [
+                        {
+                            "user_name": "alice",
+                            "track_metadata": {
+                                "artist_name": "Composer",
+                                "track_name": "Echoes",
+                                "additional_info": {"recording_mbid": "rec-live"},
+                            },
+                        }
+                    ],
+                },
+            )
+        ).status_code == 200
+
+        # Delayed single for earlier studio recording (rec-studio) with SAME title & artist
+        # MUST NOT clear the active rec-live playing_now entry!
+        assert (
+            await client.post(
+                "/1/submit-listens",
+                headers=headers,
+                json={
+                    "listen_type": "single",
+                    "payload": [
+                        {
+                            "user_name": "alice",
+                            "listened_at": now_ts - 240,
+                            "track_metadata": {
+                                "artist_name": "Composer",
+                                "track_name": "Echoes",
+                                "additional_info": {"recording_mbid": "rec-studio"},
+                            },
+                        }
+                    ],
+                },
+            )
+        ).status_code == 200
+        active = playing_now_store.active()
+        assert len(active) == 1
+        assert active[0]["track_id"] == "mbid:rec-live"
+
+        # Matching single for rec-live DOES clear it
+        assert (
+            await client.post(
+                "/1/submit-listens",
+                headers=headers,
+                json={
+                    "listen_type": "single",
+                    "payload": [
+                        {
+                            "user_name": "alice",
+                            "listened_at": now_ts - 5,
+                            "track_metadata": {
+                                "artist_name": "Composer",
+                                "track_name": "Echoes",
+                                "additional_info": {"recording_mbid": "rec-live"},
+                            },
+                        }
+                    ],
+                },
+            )
+        ).status_code == 200
+        assert playing_now_store.active() == []
+
+
+@pytest.mark.asyncio
+async def test_idless_track_empty_album_disambiguated_from_named_album_in_entity_detail(polish_db):
+    plays = [
+        ("ea-1", "2026-05-01T10:00:00+00:00", None, "Intro", "Artist 1", None, 90),
+        ("ea-2", "2026-05-02T10:00:00+00:00", "", "Intro", "Artist 1", "", 110),
+        ("ea-3", "2026-05-03T10:00:00+00:00", None, "Intro", "Artist 1", "Album A", 300),
+    ]
+    for sid, ts, tid, title, artist, album, dur in plays:
+        await save_play_session(
+            _play(
+                ts,
+                session_id=sid,
+                track_id=tid,
+                title=title,
+                artist=artist,
+                album=album,
+                duration_sec=dur,
+            ),
+            db_path=polish_db,
+        )
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        empty_album_resp = await client.get(
+            "/api/stats/entity-detail",
+            params={
+                "entity_type": "track",
+                "name": "Intro",
+                "artist": "Artist 1",
+                "album": "",
+                "entity_source_id": "srv-1",
+                "days": 0,
+            },
+        )
+        assert empty_album_resp.status_code == 200
+        empty_body = empty_album_resp.json()
+        assert empty_body["total_plays"] == 2
+        assert empty_body["total_listen_sec"] == 200
+        assert empty_body["current_rank"] == 1
+
+        named_album_resp = await client.get(
+            "/api/stats/entity-detail",
+            params={
+                "entity_type": "track",
+                "name": "Intro",
+                "artist": "Artist 1",
+                "album": "Album A",
+                "entity_source_id": "srv-1",
+                "days": 0,
+            },
+        )
+        assert named_album_resp.status_code == 200
+        named_body = named_album_resp.json()
+        assert named_body["total_plays"] == 1
+        assert named_body["total_listen_sec"] == 300
+        assert named_body["current_rank"] == 2
+
+        wildcard_resp = await client.get(
+            "/api/stats/entity-detail",
+            params={
+                "entity_type": "track",
+                "name": "Intro",
+                "artist": "Artist 1",
+                "entity_source_id": "srv-1",
+                "days": 0,
+            },
+        )
+        assert wildcard_resp.status_code == 200
+        assert wildcard_resp.json()["total_plays"] == 3
+
+
+@pytest.mark.asyncio
+async def test_review_highlights_include_idless_tracks_for_plays_and_listen_time(polish_db):
+    # 2025 ID-less track replayed in 2026 -> NOT a first-recorded track in 2026
+    await save_play_session(
+        _play(
+            "2025-07-01T10:00:00+00:00",
+            session_id="hl-old-25",
+            track_id=None,
+            title="Old Folk",
+            artist="Folk Artist",
+            album="Old LP",
+            duration_sec=200,
+        ),
+        db_path=polish_db,
+    )
+    await save_play_session(
+        _play(
+            "2026-02-01T10:00:00+00:00",
+            session_id="hl-old-26",
+            track_id="",
+            title="Old Folk",
+            artist="Folk Artist",
+            album="Old LP",
+            duration_sec=200,
+        ),
+        db_path=polish_db,
+    )
+    # 2026-only ID-less track (2 plays, mixing None and '', 180s each = 360s)
+    await save_play_session(
+        _play(
+            "2026-03-01T10:00:00+00:00",
+            session_id="hl-new-1",
+            track_id=None,
+            title="New Ballad",
+            artist="Folk Artist",
+            album="New LP",
+            duration_sec=180,
+        ),
+        db_path=polish_db,
+    )
+    await save_play_session(
+        _play(
+            "2026-03-02T10:00:00+00:00",
+            session_id="hl-new-2",
+            track_id="",
+            title="New Ballad",
+            artist="Folk Artist",
+            album="New LP",
+            duration_sec=180,
+        ),
+        db_path=polish_db,
+    )
+    # 2026-only identified track (1 play, 60s)
+    await save_play_session(
+        _play(
+            "2026-04-01T10:00:00+00:00",
+            session_id="hl-id-1",
+            track_id="tr-id-26",
+            title="Identified",
+            artist="Studio Artist",
+            album="Studio LP",
+            duration_sec=60,
+        ),
+        db_path=polish_db,
+    )
+
+    for metric in ("plays", "listen_time"):
+        rev = await get_review_summary(2026, "UTC", db_path=polish_db, metric=metric)
+        assert rev["first_recorded_tracks"] == 2
+        assert [t["name"] for t in rev["new_tracks"]] == ["New Ballad", "Identified"]
+        assert rev["new_tracks"][0]["count"] == 2
+        assert rev["new_tracks"][0]["total_listen_sec"] == 360
+        assert rev["new_tracks"][0]["track_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_batch_import_timezone_boundary_invalidates_non_utc_recorded_years_cache(polish_db):
+    # Seed 2023 and mid-2026 history
+    await save_play_session(
+        _play("2023-05-10T12:00:00+00:00", session_id="tzc-23", track_id="tr-23"),
+        db_path=polish_db,
+    )
+    await save_play_session(
+        _play("2026-06-10T12:00:00+00:00", session_id="tzc-26", track_id="tr-26"),
+        db_path=polish_db,
+    )
+
+    # Prime cached 2023 review in America/New_York (recorded_years = [2026, 2023])
+    before_ny = await stats_service.review(year=2023, timezone_name="America/New_York")
+    assert before_ny["recorded_years"] == [2026, 2023]
+
+    # Batch import mid-2026 FIRST, then 2026-01-01T01:00:00Z (which is 2025-12-31 20:00 EST -> 2025!)
+    inserted = await stats_service.record_imported_events(
+        [
+            {
+                "external_event_key": "tzb-mid-2026",
+                "played_at": "2026-06-20T12:00:00+00:00",
+                "username": "alice",
+                "track_id": "tr-imp-1",
+                "title": "Mid 2026",
+                "artist": "Artist 1",
+                "album": "Album 1",
+                "listen_duration_sec": 180,
+                "source": "listenbrainz",
+                "source_id": "srv-1",
+                "source_name": "Server 1",
+            },
+            {
+                "external_event_key": "tzb-jan1-2026",
+                "played_at": "2026-01-01T01:00:00+00:00",
+                "username": "alice",
+                "track_id": "tr-imp-2",
+                "title": "NYE Track",
+                "artist": "Artist 1",
+                "album": "Album 1",
+                "listen_duration_sec": 180,
+                "source": "listenbrainz",
+                "source_id": "srv-1",
+                "source_name": "Server 1",
+            },
+        ]
+    )
+    assert inserted == 2
+
+    # Cached 2023 review in America/New_York MUST have been invalidated and now show 2025!
+    after_ny = await stats_service.review(year=2023, timezone_name="America/New_York")
+    assert after_ny["recorded_years"] == [2026, 2025, 2023]
+
+    # Also test Dec 31 east-of-UTC boundary (2026-12-31T20:00:00Z -> 2027-01-01 05:00 Asia/Tokyo)
+    before_tokyo = await stats_service.review(year=2023, timezone_name="Asia/Tokyo")
+    assert 2027 not in before_tokyo["recorded_years"]
+    await stats_service.record_imported_events(
+        [
+            {
+                "external_event_key": "tzb-mid-2026-b",
+                "played_at": "2026-07-01T12:00:00+00:00",
+                "username": "alice",
+                "track_id": "tr-imp-3",
+                "title": "July 2026",
+                "artist": "Artist 1",
+                "album": "Album 1",
+                "listen_duration_sec": 180,
+                "source": "listenbrainz",
+                "source_id": "srv-1",
+                "source_name": "Server 1",
+            },
+            {
+                "external_event_key": "tzb-dec31-2026",
+                "played_at": "2026-12-31T20:00:00+00:00",
+                "username": "alice",
+                "track_id": "tr-imp-4",
+                "title": "Tokyo New Year",
+                "artist": "Artist 1",
+                "album": "Album 1",
+                "listen_duration_sec": 180,
+                "source": "listenbrainz",
+                "source_id": "srv-1",
+                "source_name": "Server 1",
+            },
+        ]
+    )
+    after_tokyo = await stats_service.review(year=2023, timezone_name="Asia/Tokyo")
+    assert 2027 in after_tokyo["recorded_years"]
+

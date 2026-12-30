@@ -116,6 +116,7 @@ async def submit_listens(request: Request):
             playing_now_store.clear(
                 str(event.get("source_id") or config.source_id),
                 str(event.get("username") or ""),
+                track_id=event.get("track_id"),
                 title=event.get("title"),
                 artist=event.get("artist"),
                 played_at=played_at_dt,

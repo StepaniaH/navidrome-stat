@@ -1,10 +1,11 @@
 """Privacy settings, storage metrics, retention, and per-user data endpoints."""
 
+import asyncio
 import logging
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from src.backup import create_online_backup_file
@@ -72,8 +73,23 @@ async def api_privacy_storage():
     return await get_storage_stats()
 
 
+_BACKUP_STREAM_CHUNK_BYTES = 64 * 1024
+
+
 def _cleanup_backup_file(path: Path) -> None:
     path.unlink(missing_ok=True)
+
+
+async def _stream_backup_file(path: Path):
+    try:
+        with path.open("rb") as handle:
+            while True:
+                chunk = await asyncio.to_thread(handle.read, _BACKUP_STREAM_CHUNK_BYTES)
+                if not chunk:
+                    break
+                yield chunk
+    finally:
+        _cleanup_backup_file(path)
 
 
 @router.get("/api/privacy/backup")
@@ -89,11 +105,15 @@ async def api_privacy_backup(
         logger.error("Online backup failed (type=%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Backup failed") from exc
     try:
-        return FileResponse(
-            path=archive_path,
+        file_size = archive_path.stat().st_size
+        return StreamingResponse(
+            _stream_backup_file(archive_path),
             media_type="application/gzip",
-            filename=filename,
-            headers={"Cache-Control": "no-store"},
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Content-Length": str(file_size),
+                "Cache-Control": "no-store",
+            },
             background=BackgroundTask(_cleanup_backup_file, archive_path),
         )
     except BaseException:

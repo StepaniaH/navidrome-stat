@@ -193,22 +193,37 @@ def _cover_art_response(
     return Response(content=data, media_type=content_type, headers=headers)
 
 
-async def _viewer_album_permitted(source_id: str, album: str, username: str) -> bool:
+async def _viewer_album_permitted(
+    source_id: str,
+    album: str,
+    username: str,
+    artist: str | None = None,
+) -> bool:
     album_folded = album.strip().casefold()
+    artist_clean = artist.strip() if isinstance(artist, str) and artist.strip() else None
+    artist_folded = artist_clean.casefold() if artist_clean is not None else None
     for session in active_now_playing():
         if (
             (session.get("source_id") or LEGACY_SOURCE_ID) == source_id
             and session.get("username") == username
             and isinstance(session.get("album"), str)
             and session["album"].strip().casefold() == album_folded
+            and (
+                artist_folded is None
+                or (
+                    isinstance(session.get("artist"), str)
+                    and session["artist"].strip().casefold() == artist_folded
+                )
+            )
         ):
             return True
     async with connect_db(config.DATABASE_PATH) as db:
         async with db.execute(
             "SELECT 1 FROM play_history "
-            "WHERE COALESCE(source_id, ?) = ? AND album = ? AND username = ? "
+            "WHERE COALESCE(source_id, ?) = ? AND album = ? "
+            "AND (? IS NULL OR artist = ?) AND username = ? "
             "LIMIT 1",
-            (LEGACY_SOURCE_ID, source_id, album.strip(), username),
+            (LEGACY_SOURCE_ID, source_id, album.strip(), artist_clean, artist_clean, username),
         ) as cursor:
             return await cursor.fetchone() is not None
 
@@ -243,13 +258,16 @@ async def api_cover_art(
     result = await cover_art_service.load(source_id, id, size)
     if result is None and album and album.strip():
         album_clean = album.strip()
+        artist_clean = artist.strip() if artist and artist.strip() else None
         if access.level == "viewer" and access.username is not None:
             permitted = await _query_stats(
-                lambda: _viewer_album_permitted(source_id, album_clean, access.username)
+                lambda: _viewer_album_permitted(
+                    source_id, album_clean, access.username, artist=artist_clean
+                )
             )
             if not permitted:
                 raise HTTPException(status_code=404, detail="Cover art not available")
-        result = await cover_art_service.load_album(source_id, album_clean, artist, size)
+        result = await cover_art_service.load_album(source_id, album_clean, artist_clean, size)
     if result is None:
         raise HTTPException(status_code=404, detail="Cover art not available")
     data, content_type = result

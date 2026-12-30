@@ -243,12 +243,15 @@ def bucket_straddles_offset_transition(
     bucket_epoch: int,
     bucket_seconds: int,
     tz_obj,
+    *,
+    start_dt: datetime | None = None,
 ) -> bool:
     """Return True if a UTC epoch bucket spans a mid-bucket UTC offset change."""
-    if tz_obj is timezone.utc:
+    if tz_obj is timezone.utc or getattr(tz_obj, "key", None) == "UTC":
         return False
     try:
-        start_dt = datetime.fromtimestamp(bucket_epoch, tz_obj)
+        if start_dt is None:
+            start_dt = datetime.fromtimestamp(bucket_epoch, tz_obj)
         end_dt = datetime.fromtimestamp(bucket_epoch + bucket_seconds - 1, tz_obj)
     except (OSError, OverflowError, ValueError):
         return False

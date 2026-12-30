@@ -93,8 +93,10 @@ def _entity_predicate(identity: EntityIdentity) -> tuple[str, list]:
             if identity.artist:
                 predicates.append("COALESCE(artist, '') = ?")
                 params.append(identity.artist)
-            if identity.album is not None:
-                predicates.append("COALESCE(album, '') = ?")
+            if identity.album == "":
+                predicates.append("(album IS NULL OR album = '')")
+            elif identity.album is not None:
+                predicates.append("album = ?")
                 params.append(identity.album)
         return " AND ".join(predicates), params
 
@@ -335,8 +337,10 @@ async def _track_rank(
         if identity.artist:
             target_predicates.append("COALESCE(artist, '') = ?")
             target_params.append(identity.artist)
-        if identity.album is not None:
-            target_predicates.append("COALESCE(album, '') = ?")
+        if identity.album == "":
+            target_predicates.append("(album IS NULL OR album = '')")
+        elif identity.album is not None:
+            target_predicates.append("album = ?")
             target_params.append(identity.album)
     target_where = " AND ".join(target_predicates) or "1=1"
     async with db.execute(

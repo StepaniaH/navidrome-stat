@@ -201,4 +201,19 @@ test("entityDetailUrl forwards metric and ID-less track album disambiguation", (
   const keyedParams = new URL(keyedTrackUrl, "https://example.test").searchParams;
   assert.equal(keyedParams.get("metric"), "listen_time");
   assert.equal(keyedParams.has("entity_album"), false);
+
+  const emptyAlbumIdlessUrl = entityDetailUrl(
+    {
+      type: "track",
+      name: "Untitled",
+      id: "",
+      sourceId: "srv-1",
+      artist: "Artist A",
+      album: "",
+    },
+    scope,
+  );
+  const emptyAlbumParams = new URL(emptyAlbumIdlessUrl, "https://example.test").searchParams;
+  assert.equal(emptyAlbumParams.has("entity_album"), true);
+  assert.equal(emptyAlbumParams.get("entity_album"), "");
 });

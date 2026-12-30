@@ -119,6 +119,7 @@ let userListbox = null;
 const knownSources = new Map();
 let knownUsers = [];
 let shareTriggerFocus = null;
+let shareExportGeneration = 0;
 let shareCoverState = {
     review: null,
     sourceId: '',
@@ -817,6 +818,7 @@ function renderEmptyActions(review) {
 
 function renderReview(review, sourceId) {
     lastReview = review;
+    shareExportGeneration += 1;
     shareCoverState = {
         review: null,
         sourceId: '',
@@ -1252,6 +1254,7 @@ function showReviewState(state) {
 
 async function loadReview() {
     reviewRequestController?.abort();
+    shareExportGeneration += 1;
     const controller = new AbortController();
     reviewRequestController = controller;
     const generation = ++reviewRequestGeneration;
@@ -1458,6 +1461,7 @@ function openShareDialog() {
     const showUserCheckbox = document.getElementById('reviewShareShowUser');
     const status = document.getElementById('reviewShareStatus');
     if (!dialog || !lastReview) return;
+    shareExportGeneration += 1;
     shareTriggerFocus = document.activeElement;
     if (showUserCheckbox) showUserCheckbox.checked = false;
     if (status) status.textContent = '';
@@ -1471,6 +1475,7 @@ function openShareDialog() {
 function closeShareDialog() {
     const dialog = document.getElementById('reviewShareDialog');
     const app = document.getElementById('reviewApp');
+    shareExportGeneration += 1;
     if (!dialog || dialog.hidden) return;
     dialog.hidden = true;
     if (app) app.inert = false;
@@ -1480,14 +1485,59 @@ function closeShareDialog() {
     shareTriggerFocus = null;
 }
 
+function snapshotShareExport() {
+    const showUserCheckbox = document.getElementById('reviewShareShowUser');
+    return {
+        review: lastReview,
+        sourceId: selectedSourceId,
+        metric: reviewMetric,
+        supporter: supporterSummary,
+        includeUsername: Boolean(showUserCheckbox?.checked),
+    };
+}
+
+function isShareExportActive(exportGen, snapshot) {
+    const dialog = document.getElementById('reviewShareDialog');
+    return (
+        exportGen === shareExportGeneration
+        && Boolean(dialog && !dialog.hidden)
+        && lastReview === snapshot.review
+    );
+}
+
+function renderSnapshotToOffscreenCanvas(snapshot, covers) {
+    const exportCanvas = document.createElement('canvas');
+    renderReviewShareCard({
+        canvas: exportCanvas,
+        review: snapshot.review,
+        metric: snapshot.metric,
+        supporter: snapshot.supporter,
+        includeUsername: snapshot.includeUsername,
+        covers,
+        t,
+        formatNumber: num,
+        formatDuration,
+        formatRecordedDuration,
+    });
+    return exportCanvas;
+}
+
 async function downloadShareCard() {
     const canvas = document.getElementById('reviewShareCanvas');
     const status = document.getElementById('reviewShareStatus');
     if (!canvas || !lastReview) return;
-    await ensureShareCovers(lastReview, selectedSourceId);
-    redrawShareCard();
-    const filename = shareCardFilename(lastReview);
+    const snapshot = snapshotShareExport();
+    const exportGen = ++shareExportGeneration;
+    const covers = await ensureShareCovers(snapshot.review, snapshot.sourceId);
+    if (!isShareExportActive(exportGen, snapshot)) return;
+    redrawShareCardIfOpen();
+    const exportCanvas = renderSnapshotToOffscreenCanvas(snapshot, covers);
+    const filename = shareCardFilename(snapshot.review);
     const triggerDownload = (href, revoke = false) => {
+        if (!isShareExportActive(exportGen, snapshot)) {
+            if (revoke) URL.revokeObjectURL(href);
+            return;
+        }
         const link = document.createElement('a');
         link.href = href;
         link.download = filename;
@@ -1495,16 +1545,17 @@ async function downloadShareCard() {
         if (revoke) window.setTimeout(() => URL.revokeObjectURL(href), 0);
         if (status) status.textContent = t('review.share.downloaded');
     };
-    if (typeof canvas.toBlob === 'function') {
-        canvas.toBlob((blob) => {
+    if (typeof exportCanvas.toBlob === 'function') {
+        exportCanvas.toBlob((blob) => {
+            if (!isShareExportActive(exportGen, snapshot)) return;
             if (!blob) {
-                triggerDownload(canvas.toDataURL('image/png'));
+                triggerDownload(exportCanvas.toDataURL('image/png'));
                 return;
             }
             triggerDownload(URL.createObjectURL(blob), true);
         }, 'image/png');
     } else {
-        triggerDownload(canvas.toDataURL('image/png'));
+        triggerDownload(exportCanvas.toDataURL('image/png'));
     }
 }
 
@@ -1516,15 +1567,24 @@ async function copyShareCard() {
         if (status) status.textContent = t('review.share.copyUnsupported');
         return;
     }
+    const snapshot = snapshotShareExport();
+    const exportGen = ++shareExportGeneration;
     try {
-        await ensureShareCovers(lastReview, selectedSourceId);
-        redrawShareCard();
-        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        const covers = await ensureShareCovers(snapshot.review, snapshot.sourceId);
+        if (!isShareExportActive(exportGen, snapshot)) return;
+        redrawShareCardIfOpen();
+        const exportCanvas = renderSnapshotToOffscreenCanvas(snapshot, covers);
+        const blob = await new Promise((resolve) => exportCanvas.toBlob(resolve, 'image/png'));
+        if (!isShareExportActive(exportGen, snapshot)) return;
         if (!blob) throw new Error('blob unavailable');
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        if (status) status.textContent = t('review.share.copied');
+        if (isShareExportActive(exportGen, snapshot) && status) {
+            status.textContent = t('review.share.copied');
+        }
     } catch (_error) {
-        if (status) status.textContent = t('review.share.copyUnsupported');
+        if (isShareExportActive(exportGen, snapshot) && status) {
+            status.textContent = t('review.share.copyUnsupported');
+        }
     }
 }
 

@@ -28,7 +28,56 @@ async def review_highlights(
     start, end = window_params
     async with connect_db(path) as db:
         db.row_factory = aiosqlite.Row
-        if metric == "listen_time":
+        async with db.execute(
+            "SELECT EXISTS("
+            "SELECT 1 FROM play_history "
+            "WHERE (track_id IS NULL OR track_id = '') LIMIT 1"
+            ")"
+        ) as cursor:
+            has_idless_tracks = bool((await cursor.fetchone())[0])
+
+        if has_idless_tracks:
+            order_by = (
+                "COALESCE(f.total_listen_sec, 0) DESC, f.count DESC, name, "
+                "f.normalized_source_id, f.track_id_key, COALESCE(p.artist, ''), "
+                "COALESCE(p.album, '')"
+                if metric == "listen_time"
+                else "f.count DESC, name, f.normalized_source_id, f.track_id_key, "
+                "COALESCE(p.artist, ''), COALESCE(p.album, '')"
+            )
+            async with db.execute(
+                f"""WITH first_tracks AS (
+                    SELECT COALESCE(source_id, ?) AS normalized_source_id,
+                           COALESCE(track_id, '') AS track_id_key,
+                           CASE WHEN track_id IS NOT NULL AND track_id != '' THEN ''
+                                ELSE COALESCE(title, '') END AS title_key,
+                           CASE WHEN track_id IS NOT NULL AND track_id != '' THEN ''
+                                ELSE COALESCE(artist, '') END AS artist_key,
+                           CASE WHEN track_id IS NOT NULL AND track_id != '' THEN ''
+                                ELSE COALESCE(album, '') END AS album_key,
+                           MAX(id) AS representative_id,
+                           COUNT(*) AS count,
+                           SUM(listen_duration_sec) AS total_listen_sec
+                    FROM play_history
+                    WHERE ({identity_pred}) AND played_at_epoch < ?
+                      AND (NULLIF(track_id, '') IS NOT NULL OR NULLIF(title, '') IS NOT NULL)
+                    GROUP BY normalized_source_id, track_id_key, title_key, artist_key, album_key
+                    HAVING MIN(played_at_epoch) >= ?
+                ) SELECT f.normalized_source_id AS source_id,
+                         NULLIF(f.track_id_key, '') AS track_id,
+                         f.count,
+                         f.total_listen_sec,
+                         COALESCE(NULLIF(p.title, ''), NULLIF(p.track_id, ''), '-') AS name,
+                         p.artist,
+                         p.album,
+                         p.album_id,
+                         COUNT(*) OVER () AS all_count
+                  FROM first_tracks f JOIN play_history p ON p.id = f.representative_id
+                  ORDER BY {order_by} LIMIT 10""",
+                [LEGACY_SOURCE_ID, *identity_params, end, start],
+            ) as cursor:
+                new_tracks = [dict(row) for row in await cursor.fetchall()]
+        elif metric == "listen_time":
             async with db.execute(
                 f"""WITH raw_tracks AS MATERIALIZED (
                     SELECT source_id, track_id,
