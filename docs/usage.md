@@ -39,8 +39,8 @@ Use **Settings > Preferences > Collaborating artists** to keep multi-artist cred
 
 Open **Listening Review** (`/review`) to explore any calendar **year** or **month** across your recorded history:
 
-- **Header filters**: Switch between Year and Month mode, pick from dynamically populated `available_years`, and filter by **Server** or **User** directly in the review header.
-- **Listening signature**: Summarizes Top-5 artist share across unique artists and albums, full-album consecutive immersion runs, play completion rate vs skipped attempts, and peak circadian window.
+- **Header filters**: Switch between Year and Month mode, pick from dynamically populated `available_years`, and filter by **Server** or **User** directly in the review header. Opening `/review` without an explicit `?year=` automatically lands on the latest year with recorded plays (and offers a 1-click prior-year shortcut early in a new calendar year).
+- **Listening signature**: Summarizes Top-5 artist share across unique artists and albums, album immersion runs (3+ consecutive plays from the same album), play completion rate vs skipped attempts, and peak circadian window.
 - **Visualizations**: Includes a **365-day listening tapestry** calendar heatmap (Year mode), a smooth seasonal/daily horizon wave paired with **Crowned artist by month** liner notes, and a unified **7 × 24 circadian rhythm** heatmap with weekday vs weekend share.
 - **Metric toggle**: Switch between **Plays** and **Listening time** to update the tapestry, seasonal wave, circadian matrix, and top lists.
 - **Highlights**: Includes up to 10 **New discoveries** (tracks first appearing in stored history during that period), up to 5 **Returning albums** (played again after a gap of 90+ days), and the **Fastest-rising artist** among the current top 10 compared to the prior period.

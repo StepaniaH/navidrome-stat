@@ -73,18 +73,19 @@ export function createConnectionDiagnostics({ t, apiFetch, onConfigure }) {
         if (mounted) return;
         mounted = true;
         document.getElementById('connectionGuidanceAction').addEventListener('click', async (event) => {
-            if (event.currentTarget.dataset.action === 'configure') {
+            const button = event.currentTarget;
+            if (button.dataset.action === 'configure') {
                 onConfigure();
                 return;
             }
-            event.currentTarget.disabled = true;
+            button.disabled = true;
             try {
                 await load();
             } catch (_error) {
                 // Authentication is handled globally; keep the last safe snapshot for other failures.
                 render();
             } finally {
-                event.currentTarget.disabled = false;
+                button.disabled = false;
             }
         });
         render();

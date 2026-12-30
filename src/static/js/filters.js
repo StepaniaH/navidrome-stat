@@ -11,7 +11,7 @@ import { readPreference } from './prefs.js';
 const KEYS = [
     'days', 'timezone', 'metric', 'sourceId', 'username', 'startDate', 'endDate',
     'relationDimension', 'artistMode',
-    'entityType', 'entityName', 'entityId', 'entitySourceId', 'entityArtist',
+    'entityType', 'entityName', 'entityId', 'entitySourceId', 'entityArtist', 'entityAlbum',
 ];
 const PARAM_ALIASES = {
     days: 'days',
@@ -28,6 +28,7 @@ const PARAM_ALIASES = {
     entityId: 'entity_id',
     entitySourceId: 'entity_source_id',
     entityArtist: 'entity_artist',
+    entityAlbum: 'entity_album',
 };
 
 const DEFAULTS = Object.freeze({
@@ -45,6 +46,7 @@ const DEFAULTS = Object.freeze({
     entityId: '',
     entitySourceId: '',
     entityArtist: '',
+    entityAlbum: '',
 });
 
 const ENTITY_TYPES = Object.freeze(['artist', 'album', 'track']);
@@ -114,6 +116,14 @@ function sanitize(candidate) {
             && candidate.entityArtist.length <= 512
         ) {
             filters.entityArtist = candidate.entityArtist;
+        }
+        if (
+            filters.entityType === 'track'
+            && !filters.entityId
+            && typeof candidate.entityAlbum === 'string'
+            && candidate.entityAlbum.length <= 1024
+        ) {
+            filters.entityAlbum = candidate.entityAlbum;
         }
     }
     return filters;

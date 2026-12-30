@@ -66,23 +66,42 @@ a {
     margin-bottom: 28px;
 }
 
-.back-link {
+.page-header-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 18px;
+    margin-bottom: 12px;
+}
+
+.back-link,
+.header-nav-link {
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    margin-bottom: 12px;
     color: var(--text-dim);
     font-size: 13px;
     text-decoration: none;
 }
 
-.back-link:hover {
+.back-link:hover,
+.header-nav-link:hover {
     color: var(--text);
 }
 
-.back-link svg {
+.back-link svg,
+.header-nav-link svg {
     width: 15px;
     height: 15px;
+    flex: 0 0 auto;
+}
+
+.header-nav-link {
+    color: var(--text-muted);
+}
+
+.header-nav-link svg {
+    color: var(--accent);
 }
 
 h1,
@@ -1366,12 +1385,18 @@ p {
 }
 
 .viewer-token-scope-pill {
+    max-width: 100%;
     padding: 1px 7px;
     border: 1px solid var(--border-soft);
     border-radius: 999px;
     background: var(--field-bg);
     color: var(--text-muted);
     font-size: 10.5px;
+    overflow-wrap: anywhere;
+}
+
+.panel-inline-error {
+    color: var(--danger);
 }
 
 .retention-slider-labels {

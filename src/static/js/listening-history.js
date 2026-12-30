@@ -36,13 +36,25 @@ function renderScope(auth = {}) {
     const windowLabel = scope.startDate && scope.endDate
         ? `${scope.startDate} – ${scope.endDate}`
         : scope.days === 0 ? t('window.all') : t('listens.days', { count: scope.days });
+    const effectiveSourceId = auth.source_id || scope.sourceId;
+    const effectiveUsername = auth.username || scope.username;
     document.getElementById('listeningScope').textContent = [
         windowLabel,
-        `${t('history.user')}: ${auth.username || scope.username || t('user.all')}`,
-        `${t('dashboard.serverFilter')}: ${auth.source_id || scope.sourceId || t('dashboard.allServers')}`,
+        `${t('history.user')}: ${effectiveUsername || t('user.all')}`,
+        `${t('dashboard.serverFilter')}: ${effectiveSourceId || t('dashboard.allServers')}`,
         scope.timezone,
     ].join(' · ');
     document.getElementById('historyBackLink').href = `/?${buildStatsScopeQuery(scope)}`;
+    const reviewLink = document.getElementById('historyReviewLink');
+    if (reviewLink) {
+        const reviewParams = new URLSearchParams({
+            timezone: scope.timezone,
+            artist_mode: scope.artistMode,
+        });
+        if (effectiveSourceId) reviewParams.set('source_id', effectiveSourceId);
+        if (effectiveUsername) reviewParams.set('username', effectiveUsername);
+        reviewLink.href = `/review?${reviewParams.toString()}`;
+    }
 }
 
 function appendIdentity(parent, text, identity) {
@@ -69,6 +81,7 @@ function renderRecords() {
                 id: item.track_id || '',
                 sourceId: item.source_id || '',
                 artist: item.artist || '',
+                album: item.album || '',
             });
         } else {
             title.textContent = t('entity.unknownTrack');
@@ -158,8 +171,7 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     const input = document.getElementById('loginToken');
     try { await login.submit(input.value); input.value = ''; }
     catch (_error) {
-        const error = document.getElementById('loginError');
-        error.textContent = t('auth.invalid'); error.classList.remove('hidden');
+        login.show(t('auth.invalid'));
     }
 });
 document.getElementById('listeningSearchForm').addEventListener('submit', (event) => {

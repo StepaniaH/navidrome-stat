@@ -293,6 +293,7 @@ export function renderReviewShareCard({
     metric = 'plays',
     supporter = null,
     includeUsername = false,
+    covers = null,
     t,
     formatNumber,
     formatDuration,
@@ -417,8 +418,8 @@ export function renderReviewShareCard({
     });
 
     // Right Column: Overlapping Top-3 Album Sleeve Triptych + Peeking Vinyl Disc
-    const albumCovers = collectDomCovers('reviewTopAlbums');
-    const artistCovers = collectDomCovers('reviewTopArtists');
+    const albumCovers = Array.isArray(covers?.albums) ? covers.albums : collectDomCovers('reviewTopAlbums');
+    const artistCovers = Array.isArray(covers?.artists) ? covers.artists : collectDomCovers('reviewTopArtists');
     const topAlbums = review.top_albums || [];
     const topArtists = review.top_artists || [];
     const sleeveImg = (idx) => albumCovers[idx] || artistCovers[idx] || null;
@@ -441,14 +442,18 @@ export function renderReviewShareCard({
         alpha: 1,
     });
 
-    // #1 Pressing Caption beneath triptych
+    // #1 Pressing / Artist Caption beneath triptych
+    const hasHeroAlbum = topAlbums.length > 0;
     const heroAlbum = topAlbums[0] || topArtists[0];
+    const heroEyebrow = hasHeroAlbum
+        ? t('review.share.no1Pressing')
+        : t('review.share.no1Artist');
     ctx.save();
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.font = `600 11.5px ${MONO_FONT}`;
     ctx.fillStyle = palette.accent;
-    ctx.fillText(truncateText(ctx, t('review.share.no1Pressing'), 340), 660, 314);
+    ctx.fillText(truncateText(ctx, heroEyebrow, 340), 660, 314);
     ctx.font = `700 19px ${SANS_FONT}`;
     ctx.fillStyle = palette.text;
     ctx.fillText(truncateText(ctx, heroAlbum?.name || '—', 350), 660, 336);
@@ -476,7 +481,7 @@ export function renderReviewShareCard({
     drawHairline(ctx, midX, gateY, midX, gateY + gateH, hairline, 1);
     drawHairline(ctx, leftX, gateY + 52, rightX, gateY + 52, hairline, 1);
 
-    const trackCovers = collectDomCovers('reviewTopTracks');
+    const trackCovers = Array.isArray(covers?.tracks) ? covers.tracks : collectDomCovers('reviewTopTracks');
     const sides = [
         {
             x: leftX,
@@ -712,11 +717,31 @@ export function renderReviewShareCard({
     const completionPct = sig.completion_rate_pct != null ? Number(sig.completion_rate_pct) : Number.NaN;
     const directPct = sig.direct_play_pct != null ? Number(sig.direct_play_pct) : Number.NaN;
 
-    const leaders = Array.isArray(review.monthly_leaders) ? review.monthly_leaders : [];
-    const crownedLeader = leaders.find((l) => l.month === review.biggest_month) || leaders[0];
-    const crownedText = crownedLeader
-        ? `${crownedLeader.month} · ${crownedLeader.artist}`
-        : (review.biggest_month || '—');
+    const isMonthly = review.period === 'month';
+    let peakRowLabel = t('review.share.crownedMonth');
+    let peakRowValue = '—';
+    if (isMonthly) {
+        peakRowLabel = t('review.share.peakDay');
+        const dailyRows = Array.isArray(review.daily) ? review.daily : [];
+        const bestDay = dailyRows.reduce((best, row) => {
+            const val = metric === 'listen_time'
+                ? (Number(row.total_listen_sec) || 0)
+                : (Number(row.count) || 0);
+            const bestVal = best
+                ? (metric === 'listen_time'
+                    ? (Number(best.total_listen_sec) || 0)
+                    : (Number(best.count) || 0))
+                : 0;
+            return val > bestVal ? row : best;
+        }, null);
+        peakRowValue = bestDay?.date || '—';
+    } else {
+        const leaders = Array.isArray(review.monthly_leaders) ? review.monthly_leaders : [];
+        const crownedLeader = leaders.find((l) => l.month === review.biggest_month) || leaders[0];
+        peakRowValue = crownedLeader
+            ? `${crownedLeader.month} · ${crownedLeader.artist}`
+            : (review.biggest_month || '—');
+    }
 
     const sigRows = [
         {
@@ -737,8 +762,8 @@ export function renderReviewShareCard({
                 : (Number.isFinite(directPct) ? `${directPct.toFixed(1)}%` : '—'),
         },
         {
-            label: t('review.share.crownedMonth'),
-            value: crownedText,
+            label: peakRowLabel,
+            value: peakRowValue,
         },
     ];
 

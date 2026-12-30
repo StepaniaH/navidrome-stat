@@ -22,7 +22,7 @@ SQLite 数据库可能包含：
 
 ## Navidrome 凭据
 
-通过 `NAVIDROME_URL`、`NAVIDROME_USER`、`NAVIDROME_PASS` 传入的凭据仅驻留在进程环境与内存中。通过**设置 > 连接**（或 `/api/source/config`）保存的密码会使用 AES-256-GCM 静态加密，密钥存放在数据库旁的每实例独立文件 `secret.key` 中。迁移主机时请将 `secret.key` 与数据库一并备份；如果仅恢复数据库文件，全部收听历史仍完整可用，只需在设置页重新输入已保存服务器的密码。
+通过 `NAVIDROME_URL`、`NAVIDROME_USER`、`NAVIDROME_PASS` 传入的凭据仅驻留在进程环境与内存中。通过**设置 > 连接**（或 `/api/source/config`）保存的密码及存入数据库的支持者密钥均会使用 AES-256-GCM 静态加密，密钥存放在数据库旁的每实例独立文件 `secret.key` 中。迁移主机时请将 `secret.key` 与数据库一并备份；如果仅恢复数据库文件，全部收听历史仍完整可用，只需在设置页重新输入已保存服务器的密码并重新激活或清除数据库中保存的支持者密钥。
 
 设置接口会向管理员返回已配置的 URL 与用户名，但绝不返回已保存密码。连接测试与 `/api/diagnostics` 只返回稳定故障分类而非上游原始异常文本；`/api/diagnostics` 仅包含聚合计数，不包含 URL、用户名、密码、来源 ID 或播放元数据。
 

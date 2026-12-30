@@ -956,7 +956,14 @@ export function createHistoricalDashboard({
         image.loading = 'lazy';
         image.decoding = 'async';
         image.alt = '';
-        image.src = id ? coverArtUrl({ sourceId, id, size: 300 })
+        image.src = id
+            ? coverArtUrl({
+                sourceId,
+                id,
+                size: 300,
+                album: album || '',
+                artist: artist || '',
+            })
             : albumCoverUrl({ sourceId, album, artist });
         image.addEventListener('error', onError
             ? () => onError(image)
@@ -1069,8 +1076,8 @@ export function createHistoricalDashboard({
                 id: panel === 'albums'
                     ? (item.cover_art_id || item.album_id)
                     : panel === 'tracks'
-                        ? (item.cover_art_id || item.album_id)
-                        : item.artist_id,
+                        ? (item.cover_art_id || item.album_id || item.track_id)
+                        : (item.cover_art_id || item.artist_id),
                 album: panel === 'albums'
                     ? item.album
                     : panel === 'tracks'
@@ -1122,6 +1129,7 @@ export function createHistoricalDashboard({
                         id: item.track_id || '',
                         sourceId: item.source_id || sourceId || '',
                         artist: item.artist || '',
+                        album: item.album || '',
                     }
                     : {
                         type: panel === 'artists' ? 'artist' : 'album',

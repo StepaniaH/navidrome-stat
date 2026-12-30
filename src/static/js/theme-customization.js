@@ -18,6 +18,7 @@ const DERIVED_PROPERTIES = Object.freeze([
     '--accent-strong',
     '--chart-1',
     '--surface-raised',
+    '--text-dim',
     '--sup-hi',
     '--sup-main',
     '--sup-sec',
@@ -157,6 +158,20 @@ function ensureReadableColor(preferred, fallbacks, backgrounds, minimum = 4.6) {
     });
 }
 
+function deriveTextDim(colors) {
+    const backgrounds = [colors.background, colors.surface, colors.field];
+    return ensureReadableColor(
+        mixHex(colors.muted, colors.background, 0.18),
+        [
+            mixHex(colors.muted, colors.background, 0.1),
+            colors.muted,
+            colors.text,
+        ],
+        backgrounds,
+        4.5,
+    );
+}
+
 function deriveSupporterTokens(colors) {
     const lightSurface = relativeLuminance(colors.surface) > 0.25;
     const raised = mixHex(colors.surface, colors.field, 0.45);
@@ -292,6 +307,7 @@ export function applyThemeCustomization(root, themeId, input) {
     root.style.setProperty('--accent-contrast', accentContrast(colors.accent));
     root.style.setProperty('--accent-strong', mixHex(colors.accent, colors.text, 0.2));
     root.style.setProperty('--chart-1', colors.accent);
+    root.style.setProperty('--text-dim', deriveTextDim(colors));
     for (const [property, value] of Object.entries(deriveSupporterTokens(colors))) {
         root.style.setProperty(property, value);
     }

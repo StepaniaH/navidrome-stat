@@ -46,19 +46,45 @@ function resolveTimezone() {
 const REVIEW_YEAR_MIN = 1970;
 const REVIEW_YEAR_MAX = 2075;
 
-function initialReviewYear() {
-    const requested = Number(new URLSearchParams(window.location.search).get('year'));
-    if (Number.isInteger(requested) && requested >= REVIEW_YEAR_MIN && requested <= REVIEW_YEAR_MAX) {
-        return requested;
+function currentLocalCalendar(timezoneName = resolveTimezone()) {
+    try {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: timezoneName,
+            year: 'numeric',
+            month: '2-digit',
+        }).formatToParts(new Date());
+        const year = Number(parts.find((part) => part.type === 'year')?.value);
+        const month = Number(parts.find((part) => part.type === 'month')?.value);
+        if (Number.isInteger(year) && Number.isInteger(month)) {
+            return {
+                year: Math.min(REVIEW_YEAR_MAX, Math.max(REVIEW_YEAR_MIN, year)),
+                month: Math.min(12, Math.max(1, month)),
+            };
+        }
+    } catch (_error) {
+        // Fallback to device clock if timezone string is unsupported.
     }
-    return Math.min(REVIEW_YEAR_MAX, Math.max(REVIEW_YEAR_MIN, new Date().getFullYear()));
+    const now = new Date();
+    return {
+        year: Math.min(REVIEW_YEAR_MAX, Math.max(REVIEW_YEAR_MIN, now.getFullYear())),
+        month: now.getMonth() + 1,
+    };
+}
+
+function requestedReviewYear() {
+    const raw = new URLSearchParams(window.location.search).get('year');
+    if (raw === null || raw === '') return null;
+    const requested = Number(raw);
+    return Number.isInteger(requested) && requested >= REVIEW_YEAR_MIN && requested <= REVIEW_YEAR_MAX
+        ? requested
+        : null;
 }
 
 function initialReviewMonth() {
     const requested = Number(new URLSearchParams(window.location.search).get('month'));
     return Number.isInteger(requested) && requested >= 1 && requested <= 12
         ? requested
-        : new Date().getMonth() + 1;
+        : currentLocalCalendar().month;
 }
 
 function initialReviewPeriod() {
@@ -66,14 +92,24 @@ function initialReviewPeriod() {
     return params.get('period') === 'month' || params.has('month') ? 'month' : 'year';
 }
 
+function initialReviewMetric() {
+    return new URLSearchParams(window.location.search).get('metric') === 'listen_time'
+        ? 'listen_time'
+        : 'plays';
+}
+
 let calendarChart = null;
 let monthlyChart = null;
 let circadianChart = null;
-let currentYear = initialReviewYear();
+let hasExplicitYear = requestedReviewYear() !== null;
+let currentYear = requestedReviewYear() ?? currentLocalCalendar().year;
 let currentMonth = initialReviewMonth();
 let currentPeriod = initialReviewPeriod();
 let selectedSourceId = new URLSearchParams(window.location.search).get('source_id') || '';
 let selectedUsername = new URLSearchParams(window.location.search).get('username') || '';
+let currentAccessLevel = null;
+let lockedSourceId = '';
+let lockedUsername = '';
 let reviewRequestController = null;
 let reviewRequestGeneration = 0;
 let yearListbox = null;
@@ -83,6 +119,12 @@ let userListbox = null;
 const knownSources = new Map();
 let knownUsers = [];
 let shareTriggerFocus = null;
+let shareCoverState = {
+    review: null,
+    sourceId: '',
+    covers: { albums: [], artists: [], tracks: [] },
+    promise: null,
+};
 
 function initCharts() {
     const mount = (id) => {
@@ -151,7 +193,7 @@ function lineWaveOption(categories, values, { seriesName = '', valueFormatter = 
     };
 }
 
-let reviewMetric = 'plays';
+let reviewMetric = initialReviewMetric();
 let lastReview = null;
 let supporterSummary = null;
 
@@ -499,7 +541,7 @@ function renderSignature(review) {
     // 2. Album immersion
     const runs = Number(sig.album_session_runs) || 0;
     setText('reviewSigAlbumRunsValue', num(runs));
-    setText('reviewSigAlbumRunsMeta', t('review.signature.albumRuns', { count: num(runs) }));
+    setText('reviewSigAlbumRunsMeta', t('review.signature.albumRuns'));
 
     // 3. Completion rate + skipped attempts / direct play
     const completionPct = sig.completion_rate_pct != null ? Number(sig.completion_rate_pct) : Number.NaN;
@@ -577,6 +619,22 @@ function letterFallback(text) {
     return placeholder;
 }
 
+function coverUrlForEntry(entry, entityType, fallbackSourceId) {
+    if (!entry) return '';
+    const sourceId = entry.source_id || fallbackSourceId || '';
+    const album = entityType === 'album' ? (entry.name || '') : (entry.album || '');
+    const artist = entityType === 'artist' ? (entry.name || '') : (entry.artist || '');
+    const id = entityType === 'artist'
+        ? (entry.cover_art_id || entry.artist_id || '')
+        : entityType === 'album'
+            ? (entry.cover_art_id || entry.album_id || '')
+            : (entry.cover_art_id || entry.album_id || entry.track_id || '');
+    if (!sourceId || (!id && !album)) return '';
+    return id
+        ? coverArtUrl({ sourceId, id, album, artist })
+        : albumCoverUrl({ sourceId, album, artist });
+}
+
 function coverImage(sourceId, id, className, fallbackText, album, artist) {
     if (!sourceId || (!id && !album)) return letterFallback(fallbackText);
     const img = document.createElement('img');
@@ -584,7 +642,9 @@ function coverImage(sourceId, id, className, fallbackText, album, artist) {
     img.loading = 'lazy';
     img.decoding = 'async';
     img.alt = '';
-    img.src = id ? coverArtUrl({ sourceId, id }) : albumCoverUrl({ sourceId, album, artist });
+    img.src = id
+        ? coverArtUrl({ sourceId, id, album: album || '', artist: artist || '' })
+        : albumCoverUrl({ sourceId, album, artist });
     img.addEventListener('error', () => img.replaceWith(letterFallback(fallbackText)));
     return img;
 }
@@ -602,10 +662,17 @@ function renderTopList(listId, entries, { coverId, sourceId, entityType, scope, 
         li.appendChild(rank);
 
         const id = (coverId && entry[coverId])
-            || (entityType === 'album' ? entry.album_id : '')
-            || (entityType === 'track' ? (entry.cover_art_id || entry.album_id || entry.track_id) : '');
-        li.appendChild(coverImage(entry.source_id || sourceId, id, 'review-top-cover', entry.name,
-            entityType === 'album' ? entry.name : entry.album, entry.artist));
+            || (entityType === 'artist' ? (entry.cover_art_id || entry.artist_id || '') : '')
+            || (entityType === 'album' ? (entry.cover_art_id || entry.album_id || '') : '')
+            || (entityType === 'track' ? (entry.cover_art_id || entry.album_id || entry.track_id || '') : '');
+        li.appendChild(coverImage(
+            entry.source_id || sourceId,
+            id,
+            'review-top-cover',
+            entry.name,
+            entityType === 'album' ? entry.name : entry.album,
+            entityType === 'artist' ? entry.name : entry.artist,
+        ));
 
         const meta = document.createElement('span');
         meta.className = 'review-top-meta';
@@ -619,6 +686,7 @@ function renderTopList(listId, entries, { coverId, sourceId, entityType, scope, 
                     : entry.artist_id || '',
             sourceId: entry.source_id || sourceId || '',
             artist: entry.artist || '',
+            album: entityType === 'track' ? (entry.album || '') : '',
         }, scope) : null;
         const name = document.createElement(link ? 'a' : 'span');
         if (link) name.href = link;
@@ -667,12 +735,94 @@ function reviewDurationValue(review) {
 function busiestDay(review) {
     const rows = Array.isArray(review.daily) ? review.daily : [];
     return rows.reduce((best, row) => (
-        Number(row.count) > Number(best?.count || 0) ? row : best
+        metricValue(row) > (best ? metricValue(best) : 0) ? row : best
     ), null);
+}
+
+function jumpToYear(year) {
+    if (!Number.isInteger(year) || year < REVIEW_YEAR_MIN || year > REVIEW_YEAR_MAX) return;
+    hasExplicitYear = true;
+    currentYear = year;
+    if (currentPeriod !== 'year') {
+        currentPeriod = 'year';
+        document.querySelectorAll('[data-review-period]').forEach((button) => {
+            button.setAttribute('aria-pressed', button.dataset.reviewPeriod === 'year' ? 'true' : 'false');
+        });
+        document.getElementById('reviewMonthControl')?.classList.add('hidden');
+    }
+    setText('reviewYearButtonLabel', String(currentYear));
+    yearListbox?.setSelected(String(currentYear));
+    updateReviewUrl();
+    loadReview();
+}
+
+function renderPriorYearCallout(review) {
+    const callout = document.getElementById('reviewPriorYearCallout');
+    const textEl = document.getElementById('reviewPriorYearText');
+    const btn = document.getElementById('reviewPriorYearBtn');
+    if (!callout || !textEl || !btn) return;
+    const prevYear = Number(review?.year) - 1;
+    const recorded = Array.isArray(review?.recorded_years) ? review.recorded_years.map(Number) : [];
+    const calYear = currentLocalCalendar(review?.timezone || resolveTimezone()).year;
+    const shouldShow = Boolean(
+        review
+        && review.period === 'year'
+        && Number(review.total_plays) > 0
+        && Number(review.year) === calYear
+        && Number(review.active_days) <= 31
+        && recorded.includes(prevYear),
+    );
+    callout.classList.toggle('hidden', !shouldShow);
+    if (!shouldShow) return;
+    textEl.textContent = t('review.priorYearPrompt', {
+        year: String(review.year),
+        prevYear: String(prevYear),
+    });
+    btn.textContent = t('review.priorYearAction', { prevYear: String(prevYear) });
+    btn.dataset.year = String(prevYear);
+}
+
+function renderEmptyActions(review) {
+    const yearsWrap = document.getElementById('reviewEmptyYearsWrap');
+    const pills = document.getElementById('reviewEmptyYearPills');
+    const setupWrap = document.getElementById('reviewEmptySetup');
+    const settingsLink = document.getElementById('reviewEmptySettingsLink');
+    if (!yearsWrap || !pills || !setupWrap) return;
+    const recordedYears = Array.isArray(review?.recorded_years)
+        ? [...new Set(review.recorded_years
+            .map(Number)
+            .filter((y) => Number.isInteger(y) && y >= REVIEW_YEAR_MIN && y <= REVIEW_YEAR_MAX))]
+            .sort((a, b) => b - a)
+        : [];
+    if (recordedYears.length > 0) {
+        yearsWrap.classList.remove('hidden');
+        setupWrap.classList.add('hidden');
+        pills.replaceChildren(...recordedYears.map((year) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'review-empty-pill';
+            button.textContent = String(year);
+            button.addEventListener('click', () => jumpToYear(year));
+            return button;
+        }));
+    } else {
+        yearsWrap.classList.add('hidden');
+        pills.replaceChildren();
+        setupWrap.classList.remove('hidden');
+        if (settingsLink) {
+            settingsLink.hidden = currentAccessLevel === 'viewer';
+        }
+    }
 }
 
 function renderReview(review, sourceId) {
     lastReview = review;
+    shareCoverState = {
+        review: null,
+        sourceId: '',
+        covers: { albums: [], artists: [], tracks: [] },
+        promise: null,
+    };
     if (Array.isArray(review.available_years) && review.available_years.length > 0) {
         fillYearSelect(review.available_years);
     }
@@ -681,8 +831,9 @@ function renderReview(review, sourceId) {
     setText('reviewActiveDays', num(review.active_days));
     setText('reviewUniqueTracks', num(review.unique_tracks));
     setText('reviewFirstRecordedTracks', num(review.first_recorded_tracks));
-    const change = Number(review.plays_change_pct);
-    setText('reviewPlayChange', Number.isFinite(change)
+    const hasChange = review.plays_change_pct != null && Number.isFinite(Number(review.plays_change_pct));
+    const change = hasChange ? Number(review.plays_change_pct) : Number.NaN;
+    setText('reviewPlayChange', hasChange
         ? t('review.changePrevious', {
             value: `${change > 0 ? '+' : ''}${num(change)}`,
             period: t(review.period === 'month' ? 'review.previousMonth' : 'review.previousYear'),
@@ -700,11 +851,17 @@ function renderReview(review, sourceId) {
         : (review.biggest_month || '-'));
     setText('reviewPeriodChartTitle', t(review.period === 'month' ? 'review.daily' : 'review.monthly'));
     setText('reviewEmptyMessage', t(review.period === 'month' ? 'review.emptyMonth' : 'review.emptyYear'));
+    setText(
+        'reviewRisingArtistHelp',
+        t(reviewMetric === 'listen_time' ? 'review.risingArtistHelpTime' : 'review.risingArtistHelp'),
+    );
 
     const hasPlays = review.total_plays > 0;
+    renderPriorYearCallout(review);
     document.getElementById('reviewEmpty').classList.toggle('hidden', hasPlays);
     document.getElementById('reviewContent').classList.toggle('hidden', !hasPlays);
     if (!hasPlays) {
+        renderEmptyActions(review);
         [calendarChart, monthlyChart, circadianChart].forEach((chart) => chart && chart.clear());
         ['reviewCalendarSummary', 'reviewMonthlySummary', 'reviewCircadianSummary']
             .forEach((id) => setText(id, ''));
@@ -719,13 +876,14 @@ function renderReview(review, sourceId) {
     const lastMonth = review.period === 'month' ? review.month : 12;
     const scope = {
         days: 0, timezone: review.timezone || resolveTimezone(),
+        metric: reviewMetric,
         sourceId: review.source_id || sourceId, username: review.username || requestedScope().username,
         startDate: `${review.year}-${String(month).padStart(2, '0')}-01`,
         endDate: `${review.year}-${String(lastMonth).padStart(2, '0')}-${new Date(review.year, lastMonth, 0).getDate()}`,
         artistMode: resolveArtistMode(),
     };
     renderTopList('reviewTopArtists', review.top_artists, {
-        coverId: 'artist_id', sourceId, entityType: 'artist', scope, podium: true,
+        coverId: 'cover_art_id', sourceId, entityType: 'artist', scope, podium: true,
     });
     renderTopList('reviewTopAlbums', review.top_albums, {
         coverId: 'cover_art_id', sourceId, entityType: 'album', scope, podium: true,
@@ -736,12 +894,18 @@ function renderReview(review, sourceId) {
     const newTracks = review.new_tracks || [];
     const returning = review.returning_albums || [];
     renderTopList('reviewNewTracks', newTracks, { coverId: 'cover_art_id', sourceId, entityType: 'track', scope });
-    renderTopList('reviewReturningAlbums', returning, { coverId: 'album_id', sourceId, entityType: 'album', scope });
+    renderTopList('reviewReturningAlbums', returning, { coverId: 'cover_art_id', sourceId, entityType: 'album', scope });
     renderTopList('reviewRisingArtist', review.rising_artist ? [review.rising_artist] : [], {
-        coverId: 'artist_id', sourceId, entityType: 'artist', scope,
-        detailText: (entry) => t('review.risingDetail', {
-            previous: num(entry.previous_count), current: num(entry.count),
-        }),
+        coverId: 'cover_art_id', sourceId, entityType: 'artist', scope,
+        detailText: (entry) => (reviewMetric === 'listen_time'
+            ? t('review.risingDetailTime', {
+                previous: formatDuration(entry.previous_listen_sec ?? 0, t),
+                current: formatDuration(entry.total_listen_sec ?? 0, t),
+            })
+            : t('review.risingDetail', {
+                previous: num(entry.previous_count),
+                current: num(entry.count),
+            })),
     });
     document.getElementById('reviewNewTracksEmpty').hidden = newTracks.length > 0;
     document.getElementById('reviewReturningAlbumsEmpty').hidden = returning.length > 0;
@@ -751,7 +915,7 @@ function renderReview(review, sourceId) {
 function fillYearSelect(availableYears = null) {
     const menu = document.getElementById('reviewYearMenu');
     const label = document.getElementById('reviewYearButtonLabel');
-    const nowYear = Math.min(REVIEW_YEAR_MAX, Math.max(REVIEW_YEAR_MIN, new Date().getFullYear()));
+    const nowYear = currentLocalCalendar().year;
     let years;
     if (Array.isArray(availableYears) && availableYears.length > 0) {
         const set = new Set(
@@ -794,6 +958,7 @@ function fillYearSelect(availableYears = null) {
             onSelect: (option) => {
                 const year = Number(option.dataset.value);
                 if (!Number.isFinite(year) || year === currentYear) return;
+                hasExplicitYear = true;
                 currentYear = year;
                 label.textContent = String(currentYear);
                 updateReviewUrl();
@@ -809,6 +974,10 @@ function renderSourceOptions() {
     const menu = document.getElementById('reviewSourceMenu');
     const label = document.getElementById('reviewSourceButtonLabel');
     if (!control || !menu || !label) return;
+    if (currentAccessLevel === 'viewer' && lockedSourceId) {
+        control.classList.add('hidden');
+        return;
+    }
     if (knownSources.size === 0 && !selectedSourceId) {
         control.classList.add('hidden');
         return;
@@ -863,6 +1032,10 @@ function renderUserOptions() {
     const menu = document.getElementById('reviewUserMenu');
     const label = document.getElementById('reviewUserButtonLabel');
     if (!control || !menu || !label) return;
+    if (currentAccessLevel === 'viewer' && lockedUsername) {
+        control.classList.add('hidden');
+        return;
+    }
     if (knownUsers.length === 0 && !selectedUsername) {
         control.classList.add('hidden');
         return;
@@ -909,19 +1082,42 @@ function renderUserOptions() {
     userListbox.setSelected(selectedUsername);
 }
 
+async function fetchAuthStatus() {
+    try {
+        const response = await fetch('/api/auth/status', { credentials: 'same-origin' });
+        if (!response.ok) return null;
+        const status = await response.json();
+        currentAccessLevel = status.access_level || null;
+        if (currentAccessLevel === 'viewer') {
+            lockedSourceId = status.source_id ? String(status.source_id) : '';
+            lockedUsername = status.username ? String(status.username) : '';
+            if (lockedSourceId) selectedSourceId = lockedSourceId;
+            if (lockedUsername) selectedUsername = lockedUsername;
+        } else {
+            lockedSourceId = '';
+            lockedUsername = '';
+        }
+        return status;
+    } catch (_error) {
+        return null;
+    }
+}
+
 async function fetchScopeOptionsSilently() {
-    await Promise.allSettled([
-        fetch('/api/servers', { credentials: 'same-origin' })
+    const nextSources = new Map();
+    const tasks = [
+        fetch('/api/stats/servers?days=0', { credentials: 'same-origin' })
             .then((res) => (res.ok ? res.json() : null))
-            .then((servers) => {
-                if (!Array.isArray(servers)) return;
-                knownSources.clear();
-                servers.forEach((srv) => {
-                    if (srv?.id) {
-                        knownSources.set(String(srv.id), String(srv.display_name || srv.id));
+            .then((rows) => {
+                if (!Array.isArray(rows)) return;
+                rows.forEach((row) => {
+                    if (row?.source_id) {
+                        nextSources.set(
+                            String(row.source_id),
+                            String(row.source_name || row.source_id),
+                        );
                     }
                 });
-                renderSourceOptions();
             })
             .catch(() => {}),
         fetch('/api/stats/users', { credentials: 'same-origin' })
@@ -932,7 +1128,38 @@ async function fetchScopeOptionsSilently() {
                 renderUserOptions();
             })
             .catch(() => {}),
-    ]);
+    ];
+    if (currentAccessLevel !== 'viewer') {
+        tasks.push(
+            fetch('/api/servers', { credentials: 'same-origin' })
+                .then((res) => (res.ok ? res.json() : null))
+                .then((servers) => {
+                    if (!Array.isArray(servers)) return;
+                    servers.forEach((srv) => {
+                        if (srv?.id) {
+                            nextSources.set(String(srv.id), String(srv.display_name || srv.id));
+                        }
+                    });
+                })
+                .catch(() => {}),
+        );
+    }
+    await Promise.allSettled(tasks);
+    if (nextSources.size > 0) {
+        knownSources.clear();
+        nextSources.forEach((name, id) => knownSources.set(id, name));
+    }
+    renderSourceOptions();
+    renderUserOptions();
+    if (lastReview) {
+        renderReviewScope(
+            lastReview.username ?? selectedUsername,
+            lastReview.source_id ?? selectedSourceId,
+            lastReview.timezone ?? resolveTimezone(),
+        );
+    } else {
+        renderReviewScope(selectedUsername, selectedSourceId, resolveTimezone());
+    }
 }
 
 function fillMonthSelect() {
@@ -968,14 +1195,14 @@ function fillMonthSelect() {
     monthListbox.setSelected(String(currentMonth));
 }
 
-function setReviewPeriod(period, { reload = true } = {}) {
+function setReviewPeriod(period, { reload = true, syncUrl = reload } = {}) {
     if (period !== 'year' && period !== 'month') return;
     currentPeriod = period;
     document.querySelectorAll('[data-review-period]').forEach((button) => {
         button.setAttribute('aria-pressed', button.dataset.reviewPeriod === period ? 'true' : 'false');
     });
     document.getElementById('reviewMonthControl').classList.toggle('hidden', period !== 'month');
-    updateReviewUrl();
+    if (syncUrl) updateReviewUrl();
     if (reload) loadReview();
 }
 
@@ -983,6 +1210,7 @@ function updateReviewUrl() {
     const params = new URLSearchParams(window.location.search);
     params.set('year', String(currentYear));
     params.set('period', currentPeriod);
+    params.set('metric', reviewMetric);
     if (currentPeriod === 'month') params.set('month', String(currentMonth));
     else params.delete('month');
     if (selectedSourceId) params.set('source_id', selectedSourceId);
@@ -1004,7 +1232,9 @@ function requestedScope() {
 
 function renderReviewScope(username, sourceId, timezoneName) {
     const userLabel = username || t('user.all');
-    const sourceLabel = sourceId || t('dashboard.allServers');
+    const sourceLabel = sourceId
+        ? (knownSources.get(sourceId) || sourceId)
+        : t('dashboard.allServers');
     document.getElementById('reviewScope').textContent =
         `${t('history.user')}: ${userLabel} · ${t('dashboard.serverFilter')}: ${sourceLabel}`
         + ` · ${t('review.timezone')}: ${timezoneName}`;
@@ -1015,6 +1245,9 @@ function showReviewState(state) {
     document.getElementById('reviewContent').classList.toggle('hidden', state !== 'content');
     document.getElementById('reviewEmpty').classList.toggle('hidden', state !== 'empty');
     document.getElementById('reviewError').classList.toggle('hidden', state !== 'error');
+    if (state !== 'content') {
+        document.getElementById('reviewPriorYearCallout')?.classList.add('hidden');
+    }
 }
 
 async function loadReview() {
@@ -1023,11 +1256,13 @@ async function loadReview() {
     reviewRequestController = controller;
     const generation = ++reviewRequestGeneration;
     const params = new URLSearchParams({
-        year: String(currentYear),
         timezone: resolveTimezone(),
         metric: reviewMetric,
         artist_mode: resolveArtistMode(),
     });
+    if (hasExplicitYear || currentPeriod === 'month') {
+        params.set('year', String(currentYear));
+    }
     if (currentPeriod === 'month') params.set('month', String(currentMonth));
     const { sourceId, username } = requestedScope();
     if (sourceId) params.set('source_id', sourceId);
@@ -1035,7 +1270,7 @@ async function loadReview() {
     const selectedMonth = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
     document.getElementById('reviewSubtitle').textContent = currentPeriod === 'month'
         ? t('review.subtitleMonth', { month: selectedMonth })
-        : t('review.subtitle', { year: String(currentYear) });
+        : (hasExplicitYear ? t('review.subtitle', { year: String(currentYear) }) : '');
     renderReviewScope(username, sourceId, resolveTimezone());
     showReviewState('loading');
     try {
@@ -1043,6 +1278,10 @@ async function loadReview() {
         if (!response.ok) throw new Error(`review request failed (${response.status})`);
         const review = await response.json();
         if (generation !== reviewRequestGeneration) return;
+        const resolvedYear = Number(review.year);
+        if (Number.isInteger(resolvedYear) && resolvedYear >= REVIEW_YEAR_MIN && resolvedYear <= REVIEW_YEAR_MAX) {
+            currentYear = resolvedYear;
+        }
         document.getElementById('reviewSubtitle').textContent = review.period === 'month'
             ? t('review.subtitleMonth', {
                 month: `${review.year}-${String(review.month).padStart(2, '0')}`,
@@ -1054,6 +1293,8 @@ async function loadReview() {
             review.timezone ?? resolveTimezone(),
         );
         renderReview(review, sourceId);
+        fillYearSelect(review.available_years);
+        updateReviewUrl();
         showReviewState(review.total_plays > 0 ? 'content' : 'empty');
         window.requestAnimationFrame(resizeCharts);
     } catch (error) {
@@ -1069,7 +1310,8 @@ const login = createLoginController({
     tokenId: 'loginToken',
     inertSelector: '#reviewApp',
     useHiddenClass: true,
-    onAuthenticated: () => {
+    onAuthenticated: async () => {
+        await fetchAuthStatus();
         refreshSupporterSummary({ force: true });
         fetchScopeOptionsSilently();
         return loadReview();
@@ -1096,16 +1338,107 @@ document.addEventListener('visibilitychange', () => {
     }
 });
 
+function domCoversFor(listId, count) {
+    const list = document.getElementById(listId);
+    if (!list) return Array(count).fill(null);
+    const items = [...list.querySelectorAll('li.review-top-item')];
+    return Array.from({ length: count }, (_, idx) => {
+        const img = items[idx]?.querySelector('img.review-top-cover');
+        return img && img.complete && img.naturalWidth > 0 ? img : null;
+    });
+}
+
+function loadImageWithTimeout(url, timeoutMs = 4000) {
+    return new Promise((resolve) => {
+        if (!url) {
+            resolve(null);
+            return;
+        }
+        const img = new Image();
+        let settled = false;
+        const done = (result) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(result);
+        };
+        const timer = window.setTimeout(() => done(null), timeoutMs);
+        img.decoding = 'async';
+        img.onload = () => {
+            if (typeof img.decode === 'function') {
+                img.decode().catch(() => {}).finally(() => done(img.naturalWidth > 0 ? img : null));
+            } else {
+                done(img.naturalWidth > 0 ? img : null);
+            }
+        };
+        img.onerror = () => done(null);
+        img.src = url;
+    });
+}
+
+function ensureShareCovers(review, sourceId) {
+    if (!review) return Promise.resolve({ albums: [], artists: [], tracks: [] });
+    if (
+        shareCoverState.review === review
+        && shareCoverState.sourceId === sourceId
+        && shareCoverState.promise
+    ) {
+        return shareCoverState.promise;
+    }
+    const albums = (review.top_albums || []).slice(0, 3);
+    const artists = (review.top_artists || []).slice(0, 5);
+    const tracks = (review.top_tracks || []).slice(0, 5);
+
+    const covers = {
+        albums: domCoversFor('reviewTopAlbums', albums.length),
+        artists: domCoversFor('reviewTopArtists', artists.length),
+        tracks: domCoversFor('reviewTopTracks', tracks.length),
+    };
+    const urlLoads = new Map();
+    const loadSlot = (bucket, entries, entityType) => entries.map((entry, idx) => {
+        if (covers[bucket][idx]) return Promise.resolve();
+        const url = coverUrlForEntry(entry, entityType, sourceId);
+        if (!url) return Promise.resolve();
+        if (!urlLoads.has(url)) {
+            urlLoads.set(url, loadImageWithTimeout(url));
+        }
+        return urlLoads.get(url).then((img) => {
+            if (img) covers[bucket][idx] = img;
+        });
+    });
+
+    const state = {
+        review,
+        sourceId,
+        covers,
+        promise: null,
+    };
+    state.promise = Promise.all([
+        ...loadSlot('albums', albums, 'album'),
+        ...loadSlot('artists', artists, 'artist'),
+        ...loadSlot('tracks', tracks, 'track'),
+    ]).then(() => {
+        if (shareCoverState === state) {
+            redrawShareCardIfOpen();
+        }
+        return covers;
+    });
+    shareCoverState = state;
+    return state.promise;
+}
+
 function redrawShareCard() {
     const canvas = document.getElementById('reviewShareCanvas');
     const showUser = Boolean(document.getElementById('reviewShareShowUser')?.checked);
     if (!canvas || !lastReview) return;
+    const covers = shareCoverState.review === lastReview ? shareCoverState.covers : null;
     renderReviewShareCard({
         canvas,
         review: lastReview,
         metric: reviewMetric,
         supporter: supporterSummary,
         includeUsername: showUser,
+        covers,
         t,
         formatNumber: num,
         formatDuration,
@@ -1121,31 +1454,38 @@ function redrawShareCardIfOpen() {
 function openShareDialog() {
     const dialog = document.getElementById('reviewShareDialog');
     const modal = document.getElementById('reviewShareModal');
+    const app = document.getElementById('reviewApp');
     const showUserCheckbox = document.getElementById('reviewShareShowUser');
     const status = document.getElementById('reviewShareStatus');
     if (!dialog || !lastReview) return;
     shareTriggerFocus = document.activeElement;
     if (showUserCheckbox) showUserCheckbox.checked = false;
     if (status) status.textContent = '';
+    ensureShareCovers(lastReview, selectedSourceId);
     redrawShareCard();
+    if (app) app.inert = true;
     dialog.hidden = false;
     window.requestAnimationFrame(() => modal?.focus());
 }
 
 function closeShareDialog() {
     const dialog = document.getElementById('reviewShareDialog');
+    const app = document.getElementById('reviewApp');
     if (!dialog || dialog.hidden) return;
     dialog.hidden = true;
+    if (app) app.inert = false;
     if (shareTriggerFocus && document.contains(shareTriggerFocus)) {
         shareTriggerFocus.focus();
     }
     shareTriggerFocus = null;
 }
 
-function downloadShareCard() {
+async function downloadShareCard() {
     const canvas = document.getElementById('reviewShareCanvas');
     const status = document.getElementById('reviewShareStatus');
     if (!canvas || !lastReview) return;
+    await ensureShareCovers(lastReview, selectedSourceId);
+    redrawShareCard();
     const filename = shareCardFilename(lastReview);
     const triggerDownload = (href, revoke = false) => {
         const link = document.createElement('a');
@@ -1177,6 +1517,8 @@ async function copyShareCard() {
         return;
     }
     try {
+        await ensureShareCovers(lastReview, selectedSourceId);
+        redrawShareCard();
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
         if (!blob) throw new Error('blob unavailable');
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
@@ -1197,9 +1539,16 @@ async function localize() {
     if (lastReview) {
         setText('reviewPeriodChartTitle', t(lastReview.period === 'month' ? 'review.daily' : 'review.monthly'));
         setText('reviewEmptyMessage', t(lastReview.period === 'month' ? 'review.emptyMonth' : 'review.emptyYear'));
+        setText(
+            'reviewRisingArtistHelp',
+            t(reviewMetric === 'listen_time' ? 'review.risingArtistHelpTime' : 'review.risingArtistHelp'),
+        );
+        renderPriorYearCallout(lastReview);
         if (lastReview.total_plays > 0) {
             renderSignature(lastReview);
             renderCharts(lastReview);
+        } else {
+            renderEmptyActions(lastReview);
         }
     }
     renderSupporterSeal();
@@ -1223,6 +1572,7 @@ function setReviewMetric(metric, { reload = true } = {}) {
         renderCharts(lastReview);
     }
     redrawShareCardIfOpen();
+    if (changed) updateReviewUrl();
     if (changed && reload) loadReview();
 }
 
@@ -1230,6 +1580,10 @@ document.querySelectorAll('#reviewMetricControl [data-review-metric]').forEach((
     btn.addEventListener('click', () => setReviewMetric(btn.dataset.reviewMetric));
 });
 document.getElementById('reviewRetryButton').addEventListener('click', loadReview);
+document.getElementById('reviewPriorYearBtn')?.addEventListener('click', (event) => {
+    const year = Number(event.currentTarget.dataset.year);
+    if (Number.isInteger(year)) jumpToYear(year);
+});
 document.querySelectorAll('[data-review-period]').forEach((button) => {
     button.addEventListener('click', () => setReviewPeriod(button.dataset.reviewPeriod));
 });
@@ -1255,10 +1609,11 @@ document.getElementById('reviewShareModal')?.addEventListener('keydown', (event)
     if (!focusable.length) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || active === modal || !modal.contains(active))) {
         event.preventDefault();
         last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
+    } else if (!event.shiftKey && (active === last || !modal.contains(active))) {
         event.preventDefault();
         first.focus();
     }
@@ -1266,13 +1621,17 @@ document.getElementById('reviewShareModal')?.addEventListener('keydown', (event)
 
 async function bootstrap() {
     await localize();
-    updateReviewUrl();
     fillYearSelect();
     fillMonthSelect();
     setReviewPeriod(currentPeriod, { reload: false });
     setReviewMetric(reviewMetric, { reload: false });
     initCharts();
     window.addEventListener('resize', resizeCharts);
+    const authStatus = await fetchAuthStatus();
+    if (authStatus?.auth_required && !authStatus?.access_level) {
+        login.show();
+        return;
+    }
     refreshSupporterSummary();
     fetchScopeOptionsSilently();
     await loadReview();
@@ -1286,9 +1645,7 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
         await login.submit(tokenInput.value);
         tokenInput.value = '';
     } catch (_error) {
-        const errorEl = document.getElementById('loginError');
-        errorEl.textContent = t('auth.invalid');
-        errorEl.classList.remove('hidden');
+        login.show(t('auth.invalid'));
     }
 });
 bootstrap();

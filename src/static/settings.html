@@ -12,12 +12,22 @@
     <div class="settings-shell">
         <header class="page-header">
             <div>
-                <a class="back-link" href="/">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                        <path d="m15 18-6-6 6-6"/>
-                    </svg>
-                    <span data-i18n="nav.back">Back to statistics</span>
-                </a>
+                <div class="page-header-links">
+                    <a class="back-link" href="/">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <path d="m15 18-6-6 6-6"/>
+                        </svg>
+                        <span data-i18n="nav.back">Back to statistics</span>
+                    </a>
+                    <a id="settingsReviewLink" class="header-nav-link" href="/review">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                            <circle cx="12" cy="12" r="8.5"/>
+                            <circle cx="12" cy="12" r="2.75"/>
+                            <path stroke-linecap="round" d="M7.8 9.2A5.2 5.2 0 0114.8 7.6"/>
+                        </svg>
+                        <span data-i18n="nav.review">Listening Review</span>
+                    </a>
+                </div>
                 <h1 data-i18n="page.heading">Settings</h1>
                 <p class="page-description" data-i18n="page.description">Manage connections, data boundaries, and local display preferences.</p>
             </div>
@@ -218,9 +228,9 @@
                         </div>
                         <div id="retentionSliderWrap" class="retention-slider" hidden>
                             <div class="retention-slider-labels">
-                                <span>1</span>
+                                <span id="retentionMinLabel">1</span>
                                 <span id="retentionValue">90 days</span>
-                                <span>3,650</span>
+                                <span id="retentionMaxLabel">3,650</span>
                             </div>
                             <input id="retentionSlider" type="range" min="1" max="3650" value="90" aria-label="Retention days" data-i18n-attr="aria-label:privacy.finiteRetention">
                             <div class="retention-presets" role="group" aria-label="Retention presets" data-i18n-attr="aria-label:privacy.retentionPresets">
@@ -345,6 +355,7 @@
                             </div>
                         </div>
                         <div id="viewerTokensList" class="viewer-tokens-list"></div>
+                        <p id="viewerTokensError" class="empty-line panel-inline-error" role="alert" hidden></p>
                         <p id="viewerTokensEmpty" class="empty-line" data-i18n="privacy.viewerTokensEmpty">No read-only viewer tokens have been created.</p>
                     </section>
 

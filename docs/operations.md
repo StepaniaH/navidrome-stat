@@ -74,7 +74,7 @@ docker compose run --rm --no-deps \
   python -c "import sqlite3; db = sqlite3.connect('file:/restore/navidrome_stats.db?mode=ro', uri=True); result = db.execute('PRAGMA integrity_check').fetchone()[0]; assert result == 'ok', result; print(result)"
 ```
 
-To restore production, stop the service, preserve the existing volume, extract the verified archive into an empty replacement volume, and verify ownership (`1000:1000` or your `PUID:PGID`). Start the matching or newer application version, verify `/health/ready`, and test a saved connection. If the archive omitted `secret.key`, re-enter saved server passwords under **Settings > Connections**. Never extract an archive over a running or non-empty data volume.
+To restore production, stop the service, preserve the existing volume, extract the verified archive into an empty replacement volume, and verify ownership (`1000:1000` or your `PUID:PGID`). Start the matching or newer application version, verify `/health/ready`, and test a saved connection. If the archive omitted `secret.key`, re-enter saved server passwords under **Settings > Connections** and reactivate or clear any database-stored Supporter Key under **Settings > Supporter**. Never extract an archive over a running or non-empty data volume.
 
 ## Fill missing artist metadata
 

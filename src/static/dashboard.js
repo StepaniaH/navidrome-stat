@@ -74,8 +74,8 @@ import {
     // `browser` resolves to an IANA zone before requests; the API does not accept the token.
     const hasSharedTimezone = new URLSearchParams(window.location.search).has('timezone');
     let statsTimezone = hasSharedTimezone ? initialFilters.timezone : 'browser';
-    const savedStatsTimezone = readPreference('navidrome-timezone');
-    if (!hasSharedTimezone && (savedStatsTimezone === 'browser' || savedStatsTimezone === 'UTC')) {
+    const savedStatsTimezone = readPreference('navidrome-timezone', '').trim();
+    if (!hasSharedTimezone && savedStatsTimezone) {
         statsTimezone = savedStatsTimezone;
     }
     let browserTimezone = null;
@@ -93,6 +93,7 @@ import {
         const params = new URLSearchParams({
             timezone: resolveStatsTimezone(),
             artist_mode: getFilters().artistMode,
+            metric: rankingMetric,
         });
         if (selectedSourceId) params.set('source_id', selectedSourceId);
         if (selectedUsername) params.set('username', selectedUsername);
@@ -629,6 +630,7 @@ import {
         t: dashboardMessage,
         formatNumber: dashboardNumber,
         getLocale: () => dashboardI18n.getLocale(),
+        getTimezone: resolveStatsTimezone,
         isFiltered: currentEmptyStateIsFiltered,
         getFallbackSourceId: firstKnownSourceId,
         onEntitySelect: (identity, trigger) => entityDetail?.open(identity, trigger),

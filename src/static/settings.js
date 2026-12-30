@@ -104,14 +104,30 @@ const supporterSettings = createSupporterSettings({
     getLocale: () => i18n.getLocale(),
 });
 
+function clearSensitiveDom() {
+    privacySettings.clearSensitive();
+    document.getElementById('serverList')?.replaceChildren();
+    document.getElementById('viewerTokensList')?.replaceChildren();
+    const fallback = document.getElementById('sourceFallbackSummary');
+    if (fallback) fallback.textContent = '';
+}
+
 const login = createLoginController({
     overlayId: 'loginOverlay',
     tokenId: 'loginToken',
     inertSelector: '.settings-shell',
-    onAuthenticated: () => bootstrapData(),
+    onAuthenticated: (auth) => {
+        if (auth?.access_level === 'viewer') {
+            clearSensitiveDom();
+            window.location.replace('/');
+            return;
+        }
+        return bootstrapData();
+    },
 });
 
 function showLogin() {
+    privacySettings.clearSensitive();
     login.show();
 }
 
@@ -270,6 +286,7 @@ function bindAuthentication() {
         } catch (_error) {
             const error = document.getElementById('loginError');
             error.textContent = t('auth.invalid');
+            error.classList.remove('hidden');
             error.hidden = false;
         }
     });
@@ -281,6 +298,11 @@ async function bootstrapData() {
         const statusResponse = await apiFetch('/api/auth/status');
         if (statusResponse.ok) {
             const status = await statusResponse.json();
+            if (status.access_level === 'viewer') {
+                clearSensitiveDom();
+                window.location.replace('/');
+                return;
+            }
             if (status.auth_required && !status.access_level) {
                 showLogin();
                 return;

@@ -1,4 +1,4 @@
-import { coverArtUrl } from '../format.js';
+import { albumCoverUrl, coverArtUrl } from '../format.js';
 import { attachPopover } from '../listbox.js';
 import { onPreferenceChange, readPreference, writePreference } from '../prefs.js';
 
@@ -17,6 +17,7 @@ export function createHistory({
     t,
     formatNumber,
     getLocale,
+    getTimezone,
     isFiltered,
     getFallbackSourceId,
     onEntitySelect,
@@ -101,12 +102,20 @@ export function createHistory({
         if (!isoString) return '—';
         const date = new Date(isoString);
         if (Number.isNaN(date.getTime())) return '—';
-        return date.toLocaleString(getLocale(), {
+        const options = {
             month: 'short',
             day: 'numeric',
             hour: '2-digit',
             minute: '2-digit',
-        });
+        };
+        const timeZone = getTimezone?.();
+        if (timeZone) options.timeZone = timeZone;
+        try {
+            return date.toLocaleString(getLocale(), options);
+        } catch (_error) {
+            delete options.timeZone;
+            return date.toLocaleString(getLocale(), options);
+        }
     }
 
     function createSourceLabel(item) {
@@ -120,13 +129,26 @@ export function createHistory({
     }
 
     function createTrackCover(item) {
-        if (!item.source_id || !item.track_id) return null;
+        if (!item.source_id || (!item.track_id && !item.album)) return null;
         const image = document.createElement('img');
         image.className = 'history-cover';
         image.loading = 'lazy';
         image.decoding = 'async';
         image.alt = '';
-        image.src = coverArtUrl({ sourceId: item.source_id, id: item.track_id, size: 300 });
+        image.src = item.track_id
+            ? coverArtUrl({
+                sourceId: item.source_id,
+                id: item.track_id,
+                size: 300,
+                album: item.album || '',
+                artist: item.artist || '',
+            })
+            : albumCoverUrl({
+                sourceId: item.source_id,
+                album: item.album,
+                artist: item.artist || '',
+                size: 300,
+            });
         image.addEventListener('error', () => image.remove());
         return image;
     }
@@ -196,6 +218,7 @@ export function createHistory({
                     id: item.track_id || '',
                     sourceId: item.source_id || getFallbackSourceId?.() || '',
                     artist: item.artist || '',
+                    album: item.album || '',
                 }, titleBtn));
                 titleWrap.appendChild(titleBtn);
             } else {

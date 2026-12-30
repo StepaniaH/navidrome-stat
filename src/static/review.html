@@ -78,6 +78,10 @@
         <main class="review-main" aria-label="Listening review page" data-i18n-attr="aria-label:review.aria.page">
             <p id="reviewSubtitle" class="review-subtitle"></p>
             <p id="reviewScope" class="review-subtitle"></p>
+            <div id="reviewPriorYearCallout" class="review-prior-callout hidden" role="status">
+                <span id="reviewPriorYearText" class="review-prior-callout-text"></span>
+                <button id="reviewPriorYearBtn" type="button" class="review-prior-callout-btn"></button>
+            </div>
 
             <section id="reviewLoading" class="review-empty" role="status" aria-live="polite">
                 <p data-i18n="review.loading">Building your review…</p>
@@ -85,6 +89,14 @@
 
             <section id="reviewEmpty" class="review-empty hidden">
                 <p id="reviewEmptyMessage" data-i18n="review.emptyYear">No plays were recorded for this year yet.</p>
+                <div id="reviewEmptyYearsWrap" class="review-empty-years hidden">
+                    <p class="review-empty-prompt" data-i18n="review.emptyJumpPrompt">Jump to a year with recorded listening:</p>
+                    <div id="reviewEmptyYearPills" class="review-empty-pills"></div>
+                </div>
+                <div id="reviewEmptySetup" class="review-empty-setup hidden">
+                    <p class="review-empty-hint" data-i18n="review.emptyFreshHint">Reviews are built from plays recorded after connecting a server.</p>
+                    <a id="reviewEmptySettingsLink" href="/settings#source" class="review-retry-button" data-i18n="review.emptySettingsLink">Open connection settings</a>
+                </div>
             </section>
 
             <section id="reviewContent" class="hidden">
@@ -218,7 +230,7 @@
                     </section>
                     <section class="review-top-card" aria-labelledby="reviewRisingArtistHeading">
                         <h2 id="reviewRisingArtistHeading" class="review-chart-title" data-i18n="review.risingArtist">Fastest-rising artist</h2>
-                        <p class="review-highlight-help" data-i18n="review.risingArtistHelp">Largest increase in plays over the previous period.</p>
+                        <p id="reviewRisingArtistHelp" class="review-highlight-help" data-i18n="review.risingArtistHelp">Largest increase in plays over the previous period.</p>
                         <ol id="reviewRisingArtist" class="review-top-list"></ol>
                         <p id="reviewRisingArtistEmpty" class="review-highlight-help" data-i18n="review.risingNone" hidden>Not enough prior-period activity to compare yet.</p>
                     </section>

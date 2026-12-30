@@ -74,7 +74,7 @@ docker compose run --rm --no-deps \
   python -c "import sqlite3; db = sqlite3.connect('file:/restore/navidrome_stats.db?mode=ro', uri=True); result = db.execute('PRAGMA integrity_check').fetchone()[0]; assert result == 'ok', result; print(result)"
 ```
 
-正式恢复时，请先停止服务、保留现有数据卷、将校验通过的归档解压到全新的空数据卷，并确保文件归属匹配 `1000:1000` 或自定义 `PUID:PGID`。启动匹配或更新版本的应用后，检查 `/health/ready` 并测试已保存连接。如果归档未包含 `secret.key`，在**设置 > 连接**中重新填入密码即可。切勿把归档直接解压覆盖到运行中或非空的数据卷。
+正式恢复时，请先停止服务、保留现有数据卷、将校验通过的归档解压到全新的空数据卷，并确保文件归属匹配 `1000:1000` 或自定义 `PUID:PGID`。启动匹配或更新版本的应用后，检查 `/health/ready` 并测试已保存连接。如果归档未包含 `secret.key`，在**设置 > 连接**中重新填入密码，并在**设置 > 支持者**中重新激活或清除数据库中保存的支持者密钥即可。切勿把归档直接解压覆盖到运行中或非空的数据卷。
 
 ## 补齐艺人名单
 

@@ -22,7 +22,7 @@ Combined together, playback history and metadata reflect personal listening habi
 
 ## Navidrome credentials
 
-Credentials passed through `NAVIDROME_URL`, `NAVIDROME_USER`, and `NAVIDROME_PASS` stay in process environment and memory. Credentials saved via **Settings > Connections** (or `/api/source/config`) are encrypted at rest with AES-256-GCM using a per-installation key file (`secret.key`) generated beside the SQLite database. Back up `secret.key` together with the database if you want saved passwords to survive migration to a new host; restoring a database without `secret.key` keeps all listening history intact, and saved server passwords simply need to be re-entered.
+Credentials passed through `NAVIDROME_URL`, `NAVIDROME_USER`, and `NAVIDROME_PASS` stay in process environment and memory. Credentials saved via **Settings > Connections** (or `/api/source/config`) and any database-stored Supporter Key are encrypted at rest with AES-256-GCM using a per-installation key file (`secret.key`) generated beside the SQLite database. Back up `secret.key` together with the database if you want encrypted secrets to survive migration to a new host; restoring a database without `secret.key` keeps all listening history intact, and only requires re-entering saved server passwords and reactivating or clearing a database-stored Supporter Key.
 
 Settings APIs return configured URLs and usernames to administrators but never return saved passwords. Connection tests and `/api/diagnostics` report stable error categories instead of raw upstream exception text, and `/api/diagnostics` omits URLs, usernames, passwords, source IDs, and playback metadata.
 

@@ -54,7 +54,7 @@ PAUSE_GRACE_SEC=30
 
 The `NAVIDROME_*` variables configure a single fallback connection while no servers have been saved in the UI. Once any connection is saved under **Settings > Connections**, only enabled saved connections are collected and the fallback is ignored.
 
-Saved server passwords are encrypted at rest with AES-256-GCM using a per-installation key file (`secret.key`) generated beside the SQLite database. Include `secret.key` in protected backups if you want saved passwords to transfer across hosts; restoring a database without it keeps all listening history intact and only requires re-entering saved server passwords.
+Saved server passwords and any database-stored Supporter Key are encrypted at rest with AES-256-GCM using a per-installation key file (`secret.key`) generated beside the SQLite database. Include `secret.key` in protected backups if you want encrypted secrets to transfer across hosts; restoring a database without it keeps all listening history intact and only requires re-entering saved server passwords and reactivating or clearing any database-stored Supporter Key.
 
 ## 3. Create `compose.yaml`
 

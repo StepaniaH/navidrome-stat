@@ -9,6 +9,7 @@ from pathlib import Path
 
 import scripts.check_md_links as check_md_links
 import scripts.release_notes as release_notes
+import scripts.validate_release as validate_release
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -162,10 +163,11 @@ def test_unraid_metadata_issue_forms_changelog_and_screenshots():
 
     changelog_text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     sections = release_notes.parse_sections(changelog_text)
-    unreleased_body = release_notes.render_section(sections, "Unreleased")
+    assert "Unreleased" in sections, "Keep an [Unreleased] heading above [0.10.0]"
+    release_body = release_notes.render_section(sections, "0.10.0")
     for heading in ("### Added", "### Changed", "### Deprecated", "### Fixed", "### Security"):
-        assert heading in unreleased_body, f"{heading} missing from CHANGELOG [Unreleased]"
-    assert "0.10.0" not in sections, "Do not cut a tagged [0.10.0] release heading on dev"
+        assert heading in release_body, f"{heading} missing from CHANGELOG [0.10.0]"
+    assert validate_release.main(["v0.10.0"]) == 0
 
     assert (ROOT / "scripts" / "capture_screenshots.mjs").is_file()
     screenshots_dir = ROOT / "assets" / "screenshots"

@@ -127,27 +127,55 @@ export function createConnectionSettings({
     }
 
     async function runArtistBackfill(server, button, target) {
+        const MAX_BACKFILL_PAGES = 100;
         button.disabled = true;
         target.hidden = false;
         target.dataset.kind = 'info';
         target.textContent = t('source.artistBackfillRunning');
         try {
-            const response = await apiFetch(
-                `/api/servers/${encodeURIComponent(server.id)}/artist-backfill`,
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ apply: true, limit: 200 }),
-                },
-            );
-            if (!responseOk(response)) throw new Error('artist backfill failed');
-            const result = await response.json();
-            const resolved = Number(result.tracks_resolved) || 0;
-            const rows = Number(result.updated?.history_rows ?? result.history_rows) || 0;
-            target.dataset.kind = 'success';
-            target.textContent = resolved > 0
-                ? t('source.artistBackfillDone', { tracks: resolved, rows })
-                : t('source.artistBackfillNone');
+            let afterTrackId = '';
+            let totalChecked = 0;
+            let totalResolved = 0;
+            let totalRows = 0;
+            for (let page = 0; page < MAX_BACKFILL_PAGES; page += 1) {
+                const response = await apiFetch(
+                    `/api/servers/${encodeURIComponent(server.id)}/artist-backfill`,
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            apply: true,
+                            limit: 200,
+                            after_track_id: afterTrackId,
+                        }),
+                    },
+                );
+                if (!responseOk(response)) throw new Error('artist backfill failed');
+                const result = await response.json();
+                totalChecked += Number(result.tracks_checked) || 0;
+                totalResolved += Number(result.tracks_resolved) || 0;
+                totalRows += Number(result.updated?.history_rows ?? result.history_rows) || 0;
+                const nextCursor = result.next_after_track_id
+                    ? String(result.next_after_track_id)
+                    : '';
+                if (!nextCursor || nextCursor === afterTrackId) break;
+                afterTrackId = nextCursor;
+            }
+            if (totalResolved > 0) {
+                target.dataset.kind = 'success';
+                target.textContent = t('source.artistBackfillDone', {
+                    tracks: totalResolved,
+                    rows: totalRows,
+                });
+            } else if (totalChecked > 0) {
+                target.dataset.kind = 'error';
+                target.textContent = t('source.artistBackfillUnresolved', {
+                    checked: totalChecked,
+                });
+            } else {
+                target.dataset.kind = 'success';
+                target.textContent = t('source.artistBackfillNone');
+            }
         } catch (error) {
             if (error.message === 'unauthorized') target.hidden = true;
             else {

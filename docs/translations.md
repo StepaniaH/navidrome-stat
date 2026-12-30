@@ -49,8 +49,8 @@ Palette labels do not append “dark” or “light”; the mode control already
 ## Verification
 
 - `npm run test:unit` — validates registration, catalog entries, and placeholders. Missing translations are listed as diagnostics and do not fail the checks. English must cover every supported language name.
-- `.venv/bin/python -m pytest -q tests/test_static_settings.py` — guards the picker wiring.
-- `npm run test:e2e` — checks browser behavior, including language selection, persistence, and English fallback for missing translations.
+- `npx playwright test tests/e2e/settings.spec.js` — guards the language picker wiring, switching, and fallback behavior.
+- `npm run test:e2e` — checks full browser behavior across all pages, including language selection, persistence, and English fallback for missing translations.
 - `python3 scripts/check_md_links.py` — checks local Markdown links and images after documentation changes.
 
 Review terminology, number forms, and text layout in settings, the dashboard, Listening Review, and narrow screens.

@@ -13,6 +13,7 @@ const EMPTY_ENTITY = Object.freeze({
     entityId: '',
     entitySourceId: '',
     entityArtist: '',
+    entityAlbum: '',
 });
 
 function identityFromFilters(filters) {
@@ -23,6 +24,7 @@ function identityFromFilters(filters) {
         id: filters.entityId || '',
         sourceId: filters.entitySourceId || '',
         artist: filters.entityArtist || '',
+        album: filters.entityAlbum || '',
     };
 }
 
@@ -33,6 +35,7 @@ function identityPatch(identity) {
         entityId: identity.id || '',
         entitySourceId: identity.sourceId || '',
         entityArtist: identity.artist || '',
+        entityAlbum: identity.type === 'track' && !identity.id ? (identity.album || '') : '',
     };
 }
 
@@ -153,17 +156,23 @@ export function createEntityDetail({
             || getScope().sourceId
             || getFallbackSourceId();
         const entityId = identity.type === 'track'
-            ? (payload?.cover_art_id || payload?.album_id || '')
+            ? (payload?.cover_art_id || payload?.album_id || payload?.entity_id || identity.id || '')
             : (payload?.cover_art_id || payload?.entity_id || identity.id);
         const albumName = identity.type === 'album'
             ? identity.name
-            : (identity.type === 'track' ? (payload?.album || '') : '');
+            : (identity.type === 'track' ? (payload?.album || identity.album || '') : '');
         const artistName = payload?.artist || identity.artist || '';
         if (!sourceId || (!entityId && !albumName)) return;
         const image = document.createElement('img');
         image.alt = '';
         image.src = entityId
-            ? coverArtUrl({ sourceId, id: entityId, size: 300 })
+            ? coverArtUrl({
+                sourceId,
+                id: entityId,
+                size: 300,
+                album: albumName,
+                artist: artistName,
+            })
             : albumCoverUrl({ sourceId, album: albumName, artist: artistName });
         image.addEventListener('error', () => image.replaceWith(fallback));
         cover.replaceChildren(image);
@@ -373,6 +382,7 @@ export function createEntityDetail({
                 id: item.track_id || '',
                 sourceId: item.source_id || currentIdentity?.sourceId || '',
                 artist: item.artist || lastPayload?.artist || currentIdentity?.artist || '',
+                album: item.album || '',
             }, button));
             copy.appendChild(button);
             return button;
@@ -537,6 +547,9 @@ export function createEntityDetail({
                 if (identity.id) params.set('entity_id', identity.id);
                 if (identity.sourceId) params.set('entity_source_id', identity.sourceId);
                 if (identity.artist) params.set('artist', identity.artist);
+                if (identity.type === 'track' && !identity.id && identity.album) {
+                    params.set('album', identity.album);
+                }
                 response = await apiFetch(`/api/stats/entity-detail?${params}`, {
                     signal: controller.signal,
                 });
@@ -607,8 +620,9 @@ export function createEntityDetail({
                 textarea.style.opacity = '0';
                 document.body.appendChild(textarea);
                 textarea.select();
-                document.execCommand('copy');
+                const copied = document.execCommand('copy');
                 textarea.remove();
+                if (copied !== true) throw new Error('copy failed');
             }
             label.textContent = t('entity.copyDone');
         } catch (_error) {

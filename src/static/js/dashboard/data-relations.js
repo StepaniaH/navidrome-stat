@@ -190,6 +190,10 @@ export function createDataRelations({
         document.getElementById('relationMatrixSubtitle').textContent = t(key, {
             metric: metricLabel(metric),
         });
+        const ariaKey = matrixPivot === 'client'
+            ? (isPipeline ? 'relations.ariaPipelineMatrix' : 'relations.ariaClientMatrix')
+            : 'relations.ariaDaypart';
+        document.getElementById('relationMatrixChart')?.setAttribute('aria-label', t(ariaKey));
     }
 
     function updateText(payload = lastPayload) {
@@ -790,10 +794,14 @@ export function createDataRelations({
                 },
             }],
         }, true);
-        setPanelSummary('relationMatrix', t('relations.ariaDaypartSummary', {
-            rows: formatNumber(rows.length),
-            cells: formatNumber(values.length),
-        }));
+        const isPipeline = getDimension() === 'client' || cm.mode === 'pipeline';
+        setPanelSummary(
+            'relationMatrix',
+            t(isPipeline ? 'relations.ariaPipelineMatrixSummary' : 'relations.ariaClientMatrixSummary', {
+                rows: formatNumber(rows.length),
+                cells: formatNumber(values.length),
+            }),
+        );
     }
 
     function comparisonHasValues(rows, metric) {

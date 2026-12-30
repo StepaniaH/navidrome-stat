@@ -1,4 +1,4 @@
-import { coverArtUrl } from '../format.js';
+import { albumCoverUrl, coverArtUrl } from '../format.js';
 
 function formatElapsed(seconds) {
     const total = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -63,13 +63,26 @@ export function createNowPlaying({
     }
 
     function createCoverImage(item) {
-        if (!item.source_id || !item.track_id) return null;
+        if (!item.source_id || (!item.track_id && !item.album)) return null;
         const img = document.createElement('img');
         img.className = 'now-playing-cover';
         img.loading = 'lazy';
         img.decoding = 'async';
         img.alt = '';
-        img.src = coverArtUrl({ sourceId: item.source_id, id: item.track_id, size: 300 });
+        img.src = item.track_id
+            ? coverArtUrl({
+                sourceId: item.source_id,
+                id: item.track_id,
+                size: 300,
+                album: item.album || '',
+                artist: item.artist || '',
+            })
+            : albumCoverUrl({
+                sourceId: item.source_id,
+                album: item.album,
+                artist: item.artist || '',
+                size: 300,
+            });
         img.addEventListener('error', () => img.remove());
         return img;
     }
@@ -130,6 +143,7 @@ export function createNowPlaying({
                     id: item.track_id || '',
                     sourceId: item.source_id || getScope().sourceId || getFallbackSourceId?.() || '',
                     artist: item.artist || '',
+                    album: item.album || '',
                 }, title));
             } else {
                 title = document.createElement('span');

@@ -64,12 +64,14 @@ export function validateCustomRange(start, end) {
 }
 
 /** URL of the authenticated cover art proxy for one item. */
-export function coverArtUrl({ sourceId, id, size = 300 }) {
+export function coverArtUrl({ sourceId, id, size = 300, album = '', artist = '' }) {
     const params = new URLSearchParams({
         source_id: sourceId,
         id,
         size: String(size),
     });
+    if (album) params.set('album', album);
+    if (artist) params.set('artist', artist);
     return `/api/coverart?${params.toString()}`;
 }
 
@@ -81,17 +83,21 @@ export function albumCoverUrl({ sourceId, album, artist = '', size = 300 }) {
 }
 
 /** Open an artist, source-qualified album, or track within the selected statistics scope. */
-export function entityDetailUrl({ type, name, id = '', sourceId = '', artist = '' }, scope) {
+export function entityDetailUrl({ type, name, id = '', sourceId = '', artist = '', album = '' }, scope) {
     if (!['artist', 'album', 'track'].includes(type) || !name || name.length > 512
         || (type === 'album' && !sourceId) || sourceId.length > 128
-        || id.length > 128 || artist.length > 512) return null;
+        || id.length > 128 || artist.length > 512 || album.length > 1024) return null;
     const params = new URLSearchParams(buildStatsScopeQuery(scope));
+    if (scope.metric === 'plays' || scope.metric === 'listen_time') {
+        params.set('metric', scope.metric);
+    }
     if (scope.artistMode) params.set('artist_mode', scope.artistMode);
     params.set('entity_type', type);
     params.set('entity_name', name);
     if (id) params.set('entity_id', id);
     if (sourceId) params.set('entity_source_id', sourceId);
     if (artist) params.set('entity_artist', artist);
+    if (type === 'track' && !id && album) params.set('entity_album', album);
     return `/?${params}`;
 }
 

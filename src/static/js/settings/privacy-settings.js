@@ -22,7 +22,9 @@ export function createPrivacySettings({
         users: [],
         usersStatus: 'loading',
         viewerTokens: [],
+        viewerTokensStatus: 'loading',
         lastCreatedToken: '',
+        lastCreatedTokenId: '',
     };
     let userSelect = null;
     let previewTimer = null;
@@ -153,12 +155,23 @@ export function createPrivacySettings({
         });
     }
 
+    function renderRetentionSliderLabels() {
+        const slider = document.getElementById('retentionSlider');
+        const valueEl = document.getElementById('retentionValue');
+        const minEl = document.getElementById('retentionMinLabel');
+        const maxEl = document.getElementById('retentionMaxLabel');
+        const days = Number(slider?.value) || 90;
+        if (valueEl) valueEl.textContent = t('common.days', { count: localizedCount(days) });
+        if (minEl) minEl.textContent = localizedCount(1);
+        if (maxEl) maxEl.textContent = localizedCount(3650);
+    }
+
     function applyRetentionUi(permanent, days) {
         document.getElementById('modePermanent').checked = Boolean(permanent);
         document.getElementById('modeFinite').checked = !permanent;
         const effectiveDays = Number(days) || 90;
         document.getElementById('retentionSlider').value = String(effectiveDays);
-        document.getElementById('retentionValue').textContent = t('common.days', { count: effectiveDays });
+        renderRetentionSliderLabels();
         document.getElementById('retentionSliderWrap').hidden = Boolean(permanent);
         syncRetentionPresetButtons();
         updateRetentionModeVisuals();
@@ -294,10 +307,8 @@ export function createPrivacySettings({
                 });
             });
         });
-        document.getElementById('retentionSlider').addEventListener('input', (event) => {
-            document.getElementById('retentionValue').textContent = t('common.days', {
-                count: event.target.value,
-            });
+        document.getElementById('retentionSlider').addEventListener('input', () => {
+            renderRetentionSliderLabels();
             syncRetentionPresetButtons();
             renderPolicySummary();
             renderRetentionActions();
@@ -311,7 +322,7 @@ export function createPrivacySettings({
                 document.getElementById('modePermanent').checked = false;
                 document.getElementById('retentionSliderWrap').hidden = false;
                 document.getElementById('retentionSlider').value = String(days);
-                document.getElementById('retentionValue').textContent = t('common.days', { count: days });
+                renderRetentionSliderLabels();
                 syncRetentionPresetButtons();
                 updateRetentionModeVisuals();
                 renderPolicySummary();
@@ -502,12 +513,33 @@ export function createPrivacySettings({
         return match ? match[1] : 'navidrome-stat-backup.tar.gz';
     }
 
+    function clearCreatedToken() {
+        state.lastCreatedToken = '';
+        state.lastCreatedTokenId = '';
+        const box = document.getElementById('viewerTokenCreatedBox');
+        const secretEl = document.getElementById('viewerTokenCreatedValue');
+        if (secretEl) secretEl.textContent = '';
+        if (box) box.hidden = true;
+        if (copyResetTimer) {
+            window.clearTimeout(copyResetTimer);
+            copyResetTimer = null;
+        }
+        const copyBtn = document.getElementById('copyViewerTokenBtn');
+        if (copyBtn) copyBtn.textContent = t('privacy.copyToken');
+    }
+
     function renderViewerTokens() {
         const list = document.getElementById('viewerTokensList');
         const empty = document.getElementById('viewerTokensEmpty');
+        const errorEl = document.getElementById('viewerTokensError');
         if (!list || !empty) return;
         list.replaceChildren();
-        empty.hidden = state.viewerTokens.length > 0;
+        const isError = state.viewerTokensStatus === 'error';
+        if (errorEl) {
+            errorEl.textContent = isError ? t('privacy.viewerTokensLoadError') : '';
+            errorEl.hidden = !isError;
+        }
+        empty.hidden = state.viewerTokens.length > 0 || isError;
         for (const token of state.viewerTokens) {
             const row = document.createElement('div');
             row.className = 'viewer-token-row';
@@ -569,16 +601,17 @@ export function createPrivacySettings({
         try {
             const response = await apiFetch('/api/auth/viewer-tokens');
             if (!response.ok) {
-                state.viewerTokens = [];
+                state.viewerTokensStatus = 'error';
                 renderViewerTokens();
                 return;
             }
             const data = await response.json();
             state.viewerTokens = Array.isArray(data) ? data : [];
+            state.viewerTokensStatus = 'ready';
             renderViewerTokens();
         } catch (error) {
             if (error.message === 'unauthorized') throw error;
-            state.viewerTokens = [];
+            state.viewerTokensStatus = 'error';
             renderViewerTokens();
         }
     }
@@ -592,6 +625,9 @@ export function createPrivacySettings({
                 { method: 'DELETE' },
             );
             if (!response.ok) throw new Error('revoke failed');
+            if (token.id && token.id === state.lastCreatedTokenId) {
+                clearCreatedToken();
+            }
             showBanner('success', t('privacy.viewerTokenRevoked'));
             await loadViewerTokens();
         } catch (error) {
@@ -660,6 +696,7 @@ export function createPrivacySettings({
                 if (!response.ok) throw new Error('create token failed');
                 const created = await response.json();
                 state.lastCreatedToken = created.token || '';
+                state.lastCreatedTokenId = created.id || '';
                 const box = document.getElementById('viewerTokenCreatedBox');
                 const secretEl = document.getElementById('viewerTokenCreatedValue');
                 if (secretEl) secretEl.textContent = state.lastCreatedToken;
@@ -687,8 +724,9 @@ export function createPrivacySettings({
                     area.style.opacity = '0';
                     document.body.appendChild(area);
                     area.select();
-                    document.execCommand('copy');
+                    const copied = document.execCommand('copy');
                     area.remove();
+                    if (copied !== true) throw new Error('copy failed');
                 }
                 copyBtn.textContent = t('privacy.tokenCopied');
                 if (copyResetTimer) window.clearTimeout(copyResetTimer);
@@ -721,6 +759,7 @@ export function createPrivacySettings({
     function localize() {
         renderPolicySummary();
         renderRetentionActions();
+        renderRetentionSliderLabels();
         updateStorageDisplay(state.storageSnapshot);
         updateRetentionPreviewText(state.storageSnapshot);
         renderUserOptions();
@@ -728,5 +767,5 @@ export function createPrivacySettings({
         refreshUserPreview().catch(() => {});
     }
 
-    return Object.freeze({ mount, load, localize });
+    return Object.freeze({ mount, load, localize, clearSensitive: clearCreatedToken });
 }

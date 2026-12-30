@@ -50,6 +50,7 @@ test("defaults when URL has no filter params", () => {
     entityId: "",
     entitySourceId: "",
     entityArtist: "",
+    entityAlbum: "",
   });
 });
 
@@ -119,10 +120,16 @@ test("track detail identity is accepted with or without a source id", () => {
     entityId: "",
     entitySourceId: "",
     entityArtist: "Antonin Dvorak",
+    entityAlbum: "Miniatures",
   });
   assert.equal(unscoped.entityType, "track");
   assert.equal(unscoped.entityName, "Humoresque");
   assert.equal(unscoped.entitySourceId, "");
+  assert.equal(unscoped.entityAlbum, "Miniatures");
+  assert.equal(
+    new URL(globalThis.__lastUrl, "https://example.test").searchParams.get("entity_album"),
+    "Miniatures",
+  );
 });
 
 test("client detail identity is excluded from shareable URL state", () => {

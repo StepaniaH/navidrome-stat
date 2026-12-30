@@ -122,3 +122,55 @@ test("missing translations use English with interpolation and retain the selecte
   assert.equal(i18n.t("page.heading"), "Настройки");
   assert.equal(i18n.getLocale(), "ru");
 });
+
+test("confirmation dialogs use real newlines instead of literal escaped \\n sequences across all locales", () => {
+  const keys = [
+    "privacy.retentionSaveConfirm",
+    "privacy.cleanupConfirm",
+    "privacy.deleteConfirm",
+  ];
+  for (const [code, module] of Object.entries(catalogs)) {
+    const map = new Map(module.settings);
+    for (const key of keys) {
+      const value = map.get(key);
+      assert.ok(value, `${code}:settings missing ${key}`);
+      assert.ok(!value.includes("\\n"), `${code}:settings:${key} contains literal \\\\n escape`);
+      assert.ok(value.includes("\n\n"), `${code}:settings:${key} should contain paragraph breaks`);
+    }
+  }
+});
+
+test("all 8 locales have complete parity with English and accurate current chart ARIA labels", () => {
+  const staleChartPatterns = [
+    /pie chart/i, /饼图/, /圓餅圖/, /円グラフ/, /Kreisdiagramm/i, /Gráfico circular/i, /circulaire/i, /secteurs/i, /Круговая/i,
+    /bar chart/i, /柱状图/, /柱狀圖/, /棒グラフ/, /Balkendiagramm/i, /Gráfico de barras/i, /en barres/i, /Гистограмма/i,
+  ];
+  const checkedAriaKeys = [
+    ["dashboard", "aria.clients"],
+    ["dashboard", "aria.transcoding"],
+    ["dashboard", "aria.hourly"],
+    ["review", "review.aria.monthlyChart"],
+    ["review", "review.aria.dailyChart"],
+  ];
+  for (const domain of DOMAINS) {
+    const sourceKeys = keySet(`en:${domain}`, catalogs.en[domain]);
+    for (const [code, module] of Object.entries(catalogs)) {
+      if (code === "en") continue;
+      const keys = keySet(`${code}:${domain}`, module[domain]);
+      const missing = [...sourceKeys].filter((key) => !keys.has(key));
+      assert.deepEqual(missing, [], `${code}:${domain} is missing keys: ${missing.join(", ")}`);
+    }
+  }
+  for (const [code, module] of Object.entries(catalogs)) {
+    for (const [domain, key] of checkedAriaKeys) {
+      const value = new Map(module[domain]).get(key);
+      assert.ok(value, `${code}:${domain} missing ${key}`);
+      for (const pattern of staleChartPatterns) {
+        if (key === "aria.clients" && /stacked bar|堆叠条|堆疊條|積み上げ|gestapelt|apiladas|empilées|накоплен/i.test(value)) {
+          continue;
+        }
+        assert.doesNotMatch(value, pattern, `${code}:${domain}:${key} has stale chart wording: ${value}`);
+      }
+    }
+  }
+});

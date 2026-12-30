@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   buildStatsQuery,
   buildStatsScopeQuery,
+  coverArtUrl,
   entityDetailUrl,
   escapeHtml,
   formatChangeText,
@@ -136,4 +137,68 @@ test("entityDetailUrl builds artist, album, and track links while rejecting clie
 
   assert.equal(entityDetailUrl({ type: "album", name: "No Source" }, scope), null);
   assert.equal(entityDetailUrl({ type: "client", name: "Feishin" }, scope), null);
+});
+
+test("coverArtUrl appends optional album and artist fallback parameters", () => {
+  const plain = new URL(
+    coverArtUrl({ sourceId: "srv-1", id: "rec-1", size: 240 }),
+    "https://example.test",
+  );
+  assert.equal(plain.pathname, "/api/coverart");
+  assert.equal(plain.searchParams.get("source_id"), "srv-1");
+  assert.equal(plain.searchParams.get("id"), "rec-1");
+  assert.equal(plain.searchParams.get("size"), "240");
+  assert.equal(plain.searchParams.has("album"), false);
+  assert.equal(plain.searchParams.has("artist"), false);
+
+  const enriched = new URL(
+    coverArtUrl({
+      sourceId: "listenbrainz",
+      id: "mbid-1",
+      album: "Ma vlast",
+      artist: "Bedrich Smetana",
+    }),
+    "https://example.test",
+  );
+  assert.equal(enriched.searchParams.get("album"), "Ma vlast");
+  assert.equal(enriched.searchParams.get("artist"), "Bedrich Smetana");
+});
+
+test("entityDetailUrl forwards metric and ID-less track album disambiguation", () => {
+  const scope = {
+    days: 30,
+    timezone: "UTC",
+    metric: "listen_time",
+    sourceId: "srv-1",
+    username: "ondrej",
+  };
+  const idlessTrackUrl = entityDetailUrl(
+    {
+      type: "track",
+      name: "Untitled",
+      id: "",
+      sourceId: "srv-1",
+      artist: "Artist A",
+      album: "Live Edition",
+    },
+    scope,
+  );
+  const idlessParams = new URL(idlessTrackUrl, "https://example.test").searchParams;
+  assert.equal(idlessParams.get("metric"), "listen_time");
+  assert.equal(idlessParams.get("entity_album"), "Live Edition");
+
+  const keyedTrackUrl = entityDetailUrl(
+    {
+      type: "track",
+      name: "Vltava",
+      id: "tr-1",
+      sourceId: "srv-1",
+      artist: "Smetana",
+      album: "Ma vlast",
+    },
+    scope,
+  );
+  const keyedParams = new URL(keyedTrackUrl, "https://example.test").searchParams;
+  assert.equal(keyedParams.get("metric"), "listen_time");
+  assert.equal(keyedParams.has("entity_album"), false);
 });

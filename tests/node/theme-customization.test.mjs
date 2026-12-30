@@ -156,14 +156,39 @@ test('applying a customization owns only its declared semantic properties', () =
         ) >= 4.5,
     );
     assert.equal(root.style.getPropertyValue('--accent-contrast'), '#ffffff');
+    const derivedDim = root.style.getPropertyValue('--text-dim');
+    assert.match(derivedDim, /^#[\da-f]{6}$/);
+    for (const bg of [ACCESSIBLE_COLORS.background, ACCESSIBLE_COLORS.surface, ACCESSIBLE_COLORS.field]) {
+        assert.ok(contrastRatio(derivedDim, bg) >= 4.5, `--text-dim ${derivedDim} failed contrast on ${bg}`);
+    }
     assert.match(root.dataset.themeCustomization, /^nord-light:/);
 
     clearThemeCustomization(root);
     assert.equal(root.style.getPropertyValue('--page-bg'), '');
+    assert.equal(root.style.getPropertyValue('--text-dim'), '');
     assert.equal(root.style.getPropertyValue('--sup-main'), '');
     assert.equal(root.style.getPropertyValue('--sup-since'), '');
     assert.equal(root.style.getPropertyValue('--unrelated'), '#123456');
     assert.equal('themeCustomization' in root.dataset, false);
+});
+
+test('inverted custom palette onto dark preset derives readable --text-dim', () => {
+    const root = createRoot();
+    const lightOnDark = {
+        accent: '#75152a',
+        background: '#f7f5f6',
+        field: '#ebe4e6',
+        muted: '#574349',
+        surface: '#ffffff',
+        text: '#1f1418',
+    };
+    const result = applyThemeCustomization(root, 'builtin-dark', lightOnDark);
+    assert.equal(result.applied, true);
+    const dim = root.style.getPropertyValue('--text-dim');
+    assert.match(dim, /^#[\da-f]{6}$/);
+    for (const bg of [lightOnDark.background, lightOnDark.surface, lightOnDark.field]) {
+        assert.ok(contrastRatio(dim, bg) >= 4.5, `--text-dim ${dim} failed contrast on ${bg}`);
+    }
 });
 
 test('stored customization applies only to the requested concrete theme', () => {
