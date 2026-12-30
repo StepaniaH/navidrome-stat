@@ -346,7 +346,7 @@ def _parse_event(
         album_id=album_id,
         version="listenbrainz-v2",
     )
-    legacy_event_key = _event_key(
+    legacy_v1_folded = _event_key(
         config=config,
         username=username.casefold(),
         listened_at=listened_at,
@@ -357,9 +357,26 @@ def _parse_event(
         album_id=album_id,
         version="listenbrainz-v1",
     )
+    legacy_v1_exact = _event_key(
+        config=config,
+        username=username,
+        listened_at=listened_at,
+        artist=artist,
+        title=title,
+        track_id=track_id,
+        album=album,
+        album_id=album_id,
+        version="listenbrainz-v1",
+    )
+    legacy_keys = (
+        (legacy_v1_folded,)
+        if legacy_v1_exact == legacy_v1_folded
+        else (legacy_v1_folded, legacy_v1_exact)
+    )
     event: dict[str, Any] = {
         "external_event_key": event_key,
-        "legacy_external_event_key": legacy_event_key,
+        "legacy_external_event_key": legacy_v1_folded,
+        "legacy_external_event_keys": legacy_keys,
         "played_at": played_at,
         "username": username,
         "client_name": client_name,

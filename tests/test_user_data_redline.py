@@ -28,12 +28,18 @@ from httpx import ASGITransport, AsyncClient
 from src import docker_entrypoint, supporter
 from src.config import resolve_database_path
 from src.database import init_db, save_play_session
+from src.importers.events import (
+    normalize_playlist_entries,
+    normalize_song_history_entries,
+)
 from src.listenbrainz_ingest import (
     ListenBrainzIngestConfig,
     _event_key,
     _track_identity,
+    parse_submission,
 )
 from src.main import app
+from src.persistence import save_imported_events
 from src.privacy_archive import _record_fingerprint
 from src.privacy_ops import (
     apply_retention_purge,
@@ -417,7 +423,8 @@ def test_docker_legacy_database_path_continuity_and_entrypoint_ownership(
         root_legacy_db
     )
 
-    # Entrypoint aligns PUID/PGID ownership on /data, /app/.data, /app/navidrome_stats.db*, and /app/secret.key.
+    # Entrypoint aligns PUID/PGID ownership on /data, /app (when root DB exists),
+    # /app/.data, /app/navidrome_stats.db*, and /app/secret.key.
     (app_dir / "navidrome_stats.db-wal").write_bytes(b"wal")
     (app_dir / "secret.key").write_bytes(b"root-key")
     monkeypatch.setattr("os.getuid", lambda: 0)
@@ -433,12 +440,26 @@ def test_docker_legacy_database_path_continuity_and_entrypoint_ownership(
         data_dir=tmp_path / "data",
         app_dir=app_dir,
     )
+    assert app_dir in chowned  # Required so SQLite can create -wal/-shm/.lock in /app
     assert legacy_dot_data in chowned
     assert legacy_db in chowned
     assert (legacy_dot_data / "secret.key") in chowned
     assert root_legacy_db in chowned
     assert (app_dir / "navidrome_stats.db-wal") in chowned
     assert (app_dir / "secret.key") in chowned
+
+    # When only /app/.data exists (no root /app/navidrome_stats.db), /app itself is not chowned.
+    dot_only_app = tmp_path / "dot-only-app"
+    (dot_only_app / ".data").mkdir(parents=True)
+    (dot_only_app / ".data" / "navidrome_stats.db").write_bytes(b"sqlite")
+    chowned.clear()
+    docker_entrypoint.drop_privileges_if_root(
+        data_dir=tmp_path / "dot-only-data",
+        app_dir=dot_only_app,
+    )
+    assert dot_only_app not in chowned
+    assert (dot_only_app / ".data") in chowned
+    assert (dot_only_app / ".data" / "navidrome_stats.db") in chowned
 
     # Fresh app_dir without .data does not get a stray /app/.data created.
     fresh_app = tmp_path / "fresh-app"
@@ -460,58 +481,109 @@ async def test_extreme_and_malformed_legacy_timestamps_survive_init_and_finite_r
     assert utc_instant(datetime(1, 1, 1, tzinfo=timezone.utc)) == "0001-01-01 00:00:00"
     assert _utc_epoch("0001-01-01 00:00:00") == -62135596800
 
-    await init_db(isolated_db)
+    # Build a raw pre-v16 (schema v14) SQLite database WITHOUT v16 triggers so
+    # compact offsets (+0000, +0530, 0001...+0000) arrive with played_at_epoch IS NULL,
+    # and corrupt rows arrive with previously fabricated non-NULL epochs that MUST be disarmed.
     recent_iso = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
-
-    rows = [
-        ("year-0001", "0001-01-01T00:00:00+0000"),
-        ("year-9999-overflow", "9999-12-31T23:59:59-0800"),
-        ("garbage-suffix", "2020-01-01T00:00:00GARBAGE"),
-        ("invalid-offset", "2020-01-01T00:00:00+99:99"),
-        ("comma-fraction", "2025-01-31T23:59:59,5+00:00"),
-        ("basic-iso", "20250131T235959Z"),
-        ("recent-valid", recent_iso),
-    ]
     with sqlite3.connect(isolated_db) as conn:
-        for track_id, played_at in rows:
+        conn.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("INSERT INTO schema_meta VALUES ('schema_version', '14')")
+        conn.execute("INSERT INTO schema_meta VALUES ('retention_days', 'permanent')")
+        conn.execute(
+            """
+            CREATE TABLE play_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                played_at TEXT, played_at_epoch INTEGER, username TEXT,
+                client_name TEXT, track_id TEXT, title TEXT, artist TEXT,
+                artists TEXT, artist_id TEXT, album TEXT, album_id TEXT,
+                is_transcoding INTEGER, listen_duration_sec INTEGER,
+                source TEXT NOT NULL DEFAULT 'poller', source_id TEXT, source_name TEXT,
+                session_id TEXT, duration_confidence TEXT NOT NULL DEFAULT 'estimated',
+                finalized INTEGER NOT NULL DEFAULT 1, finalized_at TEXT,
+                checkpointed_at TEXT, external_event_key TEXT, record_id TEXT
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE play_attempts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                played_at TEXT, played_at_epoch INTEGER, username TEXT,
+                client_name TEXT, track_id TEXT, title TEXT, artist TEXT,
+                artists TEXT, artist_id TEXT, album TEXT, album_id TEXT,
+                is_transcoding INTEGER, duration_sec INTEGER NOT NULL DEFAULT 0,
+                outcome TEXT NOT NULL DEFAULT 'short_play', source_id TEXT,
+                source_name TEXT, attempt_id TEXT,
+                duration_confidence TEXT NOT NULL DEFAULT 'estimated', record_id TEXT
+            )
+            """
+        )
+
+        # (track_id, played_at, pre_upgrade_epoch)
+        rows = [
+            ("compact-utc", "2025-01-01T00:00:00+0000", None),
+            ("compact-ist", "2025-01-01T00:00:00+0530", None),
+            ("year-0001", "0001-01-01T00:00:00+0000", None),
+            ("basic-iso-ist", "20250131T235959+0530", None),
+            ("basic-iso-utc", "20250131T235959Z", None),
+            ("comma-fraction", "2025-01-31T23:59:59,5+00:00", None),
+            ("year-9999-overflow", "9999-12-31T23:59:59-0800", None),
+            # Previously fabricated bogus epochs that init_db() MUST disarm to NULL:
+            ("bad-offset-0099", "2020-01-01T00:00:00+00:99", 1577830860),
+            ("bad-compact-0099", "2020-01-01T00:00:00+0099", 1577830860),
+            ("bad-offset-9999", "2020-01-01T00:00:00+99:99", 1577836800),
+            ("garbage-suffix", "2020-01-01T00:00:00GARBAGE", 1577836800),
+            ("null-with-stale-ep", None, 1577836800),
+            ("recent-valid", recent_iso, None),
+        ]
+        for idx, (track_id, played_at, pre_epoch) in enumerate(rows, start=1):
             conn.execute(
                 """
                 INSERT INTO play_history (
                     played_at, played_at_epoch, username, track_id, title, artist,
-                    album, listen_duration_sec, source, source_id, source_name
-                ) VALUES (?, NULL, 'alice', ?, ?, 'Artist', 'Album', 60, 'poller', 'legacy', 'Legacy')
+                    album, listen_duration_sec, source, source_id, source_name, record_id
+                ) VALUES (?, ?, 'alice', ?, ?, 'Artist', 'Album', 60, 'poller', 'legacy', 'Legacy', ?)
                 """,
-                (played_at, track_id, track_id),
+                (played_at, pre_epoch, track_id, track_id, f"raw-h-{idx}"),
             )
             conn.execute(
                 """
                 INSERT INTO play_attempts (
                     played_at, played_at_epoch, username, track_id, title, artist,
-                    album, duration_sec, outcome, source_id, source_name
-                ) VALUES (?, NULL, 'alice', ?, ?, 'Artist', 'Album', 10, 'short_play', 'legacy', 'Legacy')
+                    album, duration_sec, outcome, source_id, source_name, record_id
+                ) VALUES (?, ?, 'alice', ?, ?, 'Artist', 'Album', 10, 'short_play', 'legacy', 'Legacy', ?)
                 """,
-                (played_at, track_id, track_id),
+                (played_at, pre_epoch, track_id, track_id, f"raw-a-{idx}"),
             )
         conn.commit()
 
-    # Re-run init_db(): must backfill parseable extremes without crashing and keep
-    # malformed/overflow rows at played_at_epoch IS NULL (never fabricated to 2020!).
+    # Upgrade v14 -> v16 and run backfill with ZERO prior triggers!
     await init_db(isolated_db)
 
     with sqlite3.connect(isolated_db) as conn:
         epochs = dict(
             conn.execute("SELECT track_id, played_at_epoch FROM play_history").fetchall()
         )
-    assert epochs["year-0001"] == -62135596800
-    assert epochs["year-9999-overflow"] is None
-    assert epochs["garbage-suffix"] is None
-    assert epochs["invalid-offset"] is None
-    assert epochs["comma-fraction"] == 1738367999
-    assert epochs["basic-iso"] == 1738367999
-    assert isinstance(epochs["recent-valid"], int)
+        attempt_epochs = dict(
+            conn.execute("SELECT track_id, played_at_epoch FROM play_attempts").fetchall()
+        )
+    for table_epochs in (epochs, attempt_epochs):
+        assert table_epochs["compact-utc"] == 1735689600
+        assert table_epochs["compact-ist"] == 1735669800
+        assert table_epochs["year-0001"] == -62135596800
+        assert table_epochs["basic-iso-ist"] == 1738348199
+        assert table_epochs["basic-iso-utc"] == 1738367999
+        assert table_epochs["comma-fraction"] == 1738367999
+        assert table_epochs["year-9999-overflow"] is None
+        assert table_epochs["bad-offset-0099"] is None
+        assert table_epochs["bad-compact-0099"] is None
+        assert table_epochs["bad-offset-9999"] is None
+        assert table_epochs["garbage-suffix"] is None
+        assert table_epochs["null-with-stale-ep"] is None
+        assert isinstance(table_epochs["recent-valid"], int)
 
     # Enable finite retention (30 days) and run startup purge:
-    # malformed/overflow rows MUST NOT be deleted!
+    # malformed/overflow/null rows MUST NOT be deleted!
     await set_retention_days(30, isolated_db)
     await run_startup_retention_purge()
 
@@ -525,8 +597,11 @@ async def test_extreme_and_malformed_legacy_timestamps_survive_init_and_finite_r
 
     expected_survivors = {
         "year-9999-overflow",
+        "bad-offset-0099",
+        "bad-compact-0099",
+        "bad-offset-9999",
         "garbage-suffix",
-        "invalid-offset",
+        "null-with-stale-ep",
         "recent-valid",
     }
     assert remaining_history == expected_survivors
@@ -641,6 +716,7 @@ async def test_listenbrainz_v1_to_v2_mixed_case_dedup_and_isolation(
     ts1 = int(datetime.now(timezone.utc).timestamp()) - 900
     ts2 = ts1 + 120
     ts3 = ts1 + 240
+    ts4 = ts1 + 360
     tid = _track_identity("Composer", "Etude", {})
 
     v1_key_ts1 = _event_key(
@@ -658,6 +734,18 @@ async def test_listenbrainz_v1_to_v2_mixed_case_dedup_and_isolation(
         config=cfg,
         username="alice",
         listened_at=ts2,
+        artist="Composer",
+        title="Etude",
+        track_id=tid,
+        album="Studies",
+        album_id=None,
+        version="listenbrainz-v1",
+    )
+    # 0ee91d2 delta commit stored case-sensitive 'Alice' under listenbrainz-v1
+    v1_delta_exact_ts4 = _event_key(
+        config=cfg,
+        username="Alice",
+        listened_at=ts4,
         artist="Composer",
         title="Etude",
         track_id=tid,
@@ -697,6 +785,22 @@ async def test_listenbrainz_v1_to_v2_mixed_case_dedup_and_isolation(
                 ts2,
                 tid,
                 v1_key_ts2,
+            ),
+        )
+        # Delta 0ee91d2 'Alice' stored under exact-case v1 key
+        conn.execute(
+            """
+            INSERT INTO play_history (
+                played_at, played_at_epoch, username, track_id, title, artist, album,
+                listen_duration_sec, source, source_id, source_name, external_event_key
+            ) VALUES (?, ?, 'Alice', ?, 'Etude', 'Composer', 'Studies',
+                      210, 'listenbrainz', 'listenbrainz', 'ListenBrainz receiver', ?)
+            """,
+            (
+                datetime.fromtimestamp(ts4, tz=timezone.utc).isoformat(timespec="seconds"),
+                ts4,
+                tid,
+                v1_delta_exact_ts4,
             ),
         )
         conn.commit()
@@ -751,13 +855,19 @@ async def test_listenbrainz_v1_to_v2_mixed_case_dedup_and_isolation(
         assert (r6b.json()["inserted"], r6b.json()["duplicates"]) == (1, 0)
         assert (r6c.json()["inserted"], r6c.json()["duplicates"]) == (0, 1)
 
+        # 7. Delta 0ee91d2 'Alice' retry at ts4 -> 0 duplicates; distinct 'alice' -> 1 inserted
+        r7a = await client.post("/1/submit-listens", headers=headers, json=_submit_payload("Alice", ts4))
+        r7b = await client.post("/1/submit-listens", headers=headers, json=_submit_payload("alice", ts4))
+        assert (r7a.json()["inserted"], r7a.json()["duplicates"]) == (0, 1)
+        assert (r7b.json()["inserted"], r7b.json()["duplicates"]) == (1, 0)
+
     with sqlite3.connect(isolated_db) as conn:
         counts = dict(
             conn.execute(
                 "SELECT username, COUNT(*) FROM play_history GROUP BY username"
             ).fetchall()
         )
-    assert counts == {"Alice": 3, "alice": 3}
+    assert counts == {"Alice": 4, "alice": 4}
 
 
 # ── 6. Genuine privacy archive round-trips & 10,001-record restore ────────────
@@ -1109,9 +1219,9 @@ async def test_undated_and_empty_source_id_listens_and_subsecond_compact_monoton
             """
         ).fetchone()
     assert row == (
-        "2026-06-01T12:00:00.900+0000",
-        "2026-06-01T12:00:00.900+0000",
-        "2026-06-01T12:00:00.900+0000",
+        "2026-06-01T12:00:00.900000+00:00",
+        "2026-06-01T12:00:00.900000+00:00",
+        "2026-06-01T12:00:00.900000+00:00",
         120,
         1,
     )
@@ -1143,8 +1253,369 @@ async def test_undated_and_empty_source_id_listens_and_subsecond_compact_monoton
             """
         ).fetchone()
     assert advanced == (
-        "2026-06-01T12:00:00.950+0000",
-        "2026-06-01T12:00:00.950+0000",
-        "2026-06-01T12:00:00.950+0000",
+        "2026-06-01T12:00:00.950000+00:00",
+        "2026-06-01T12:00:00.950000+00:00",
+        "2026-06-01T12:00:00.950000+00:00",
         125,
     )
+
+    # Basic-ISO and comma-decimal checkpoint retries preserve .900 and keep played_at_epoch non-NULL.
+    for session_id, newer_ts, older_ts in (
+        ("mono-basic-iso", "20250131T235959.900Z", "20250131T235959.100Z"),
+        ("mono-comma-dec", "2025-01-31T23:59:59,900+00:00", "2025-01-31T23:59:59,100+00:00"),
+    ):
+        await save_play_session(
+            {
+                "session_id": session_id,
+                "last_seen_at": newer_ts,
+                "finalized_at": newer_ts,
+                "checkpointed_at": newer_ts,
+                "username": "alice",
+                "track_id": "tr-mono-2",
+                "title": "Subsecond",
+                "artist": "Artist",
+                "album": "Album",
+                "is_transcoding": 0,
+                "duration_sec": 80,
+                "finalized": True,
+            },
+            db_path=isolated_db,
+        )
+        await save_play_session(
+            {
+                "session_id": session_id,
+                "last_seen_at": older_ts,
+                "finalized_at": older_ts,
+                "checkpointed_at": older_ts,
+                "username": "alice",
+                "track_id": "tr-mono-2",
+                "title": "Subsecond",
+                "artist": "Artist",
+                "album": "Album",
+                "is_transcoding": 0,
+                "duration_sec": 50,
+                "finalized": False,
+            },
+            db_path=isolated_db,
+        )
+        with sqlite3.connect(isolated_db) as conn:
+            res = conn.execute(
+                """
+                SELECT played_at, played_at_epoch, finalized_at, checkpointed_at
+                FROM play_history
+                WHERE session_id = ?
+                """,
+                (session_id,),
+            ).fetchone()
+        assert res == (
+            "2025-01-31T23:59:59.900000+00:00",
+            1738367999,
+            "2025-01-31T23:59:59.900000+00:00",
+            "2025-01-31T23:59:59.900000+00:00",
+        )
+
+
+# ── 8. v1/v2 null-transcoding replay & self-exported corrupt timestamp restore
+
+
+@pytest.mark.asyncio
+async def test_v1_v2_null_transcoding_archive_replay_and_corrupt_timestamp_self_export_restore(
+    isolated_db, tmp_path
+):
+    await init_db(isolated_db)
+
+    # Simulate a DB upgraded from v0.9.6 where format v1 & v2 archives with
+    # is_transcoding=None were originally stored with is_transcoding=0 and
+    # record_id = f"legacy-{fp_with_0}-0".
+    for fmt_version, played_at, track_id in (
+        (1, "2024-06-01T10:00:00+00:00", "tr-v1-null"),
+        (2, "2024-06-02T10:00:00+00:00", "tr-v2-null"),
+    ):
+        v096_canonical = {
+            "played_at": played_at,
+            "client_name": None,
+            "track_id": track_id,
+            "title": f"Legacy v{fmt_version}",
+            "artist": "Artist",
+            "artist_id": None,
+            "album": None,
+            "album_id": None,
+            "is_transcoding": 0,
+            "listen_duration_sec": 120,
+            "source_id": None,
+            "source_name": None,
+            "duration_confidence": "estimated",
+        }
+        v096_fp = _record_fingerprint("legacy_replayer", "history", v096_canonical)
+        v096_record_id = f"legacy-{v096_fp}-0"
+        with sqlite3.connect(isolated_db) as conn:
+            conn.execute(
+                """
+                INSERT INTO play_history (
+                    played_at, username, track_id, title, artist, is_transcoding,
+                    listen_duration_sec, source, duration_confidence, record_id
+                ) VALUES (?, 'legacy_replayer', ?, ?, 'Artist', 0, 120, 'import', 'estimated', ?)
+                """,
+                (played_at, track_id, f"Legacy v{fmt_version}", v096_record_id),
+            )
+            conn.commit()
+
+        archive = {
+            "format_version": fmt_version,
+            "username": "legacy_replayer",
+            "records": [
+                {
+                    "played_at": played_at,
+                    "track_id": track_id,
+                    "title": f"Legacy v{fmt_version}",
+                    "artist": "Artist",
+                    "is_transcoding": None,
+                    "listen_duration_sec": 120,
+                }
+            ],
+        }
+        replay = await import_user_data(
+            "legacy_replayer", archive, merge=True, db_path=isolated_db
+        )
+        assert replay["inserted"] == 0
+        assert replay["skipped"] == 1
+        assert replay["conflicts"] == 0
+
+        # Fresh v0.10.0 DB double-import is also idempotent.
+        fresh_v12_db = str(tmp_path / f"fresh-v{fmt_version}.db")
+        await init_db(fresh_v12_db)
+        first = await import_user_data(
+            "legacy_replayer", archive, merge=True, db_path=fresh_v12_db
+        )
+        second = await import_user_data(
+            "legacy_replayer", archive, merge=True, db_path=fresh_v12_db
+        )
+        assert first["inserted"] == 1 and first["conflicts"] == 0
+        assert second["inserted"] == 0 and second["skipped"] == 1 and second["conflicts"] == 0
+
+    # Genuine self-exported archive containing NULL, GARBAGE, +00:99, and 9999-...-0800
+    # timestamps MUST restore 100% into an empty DB and skip 100% on replay.
+    corrupt_src = str(tmp_path / "corrupt-src.db")
+    corrupt_dst = str(tmp_path / "corrupt-dst.db")
+    await init_db(corrupt_src)
+    await init_db(corrupt_dst)
+
+    anomalous_rows = [
+        ("rec-null-ts", None, "tr-null-ts", "Null TS"),
+        ("rec-garbage-ts", "2020-01-01T00:00:00GARBAGE", "tr-garb-ts", "Garbage TS"),
+        ("rec-0099-ts", "2020-01-01T00:00:00+00:99", "tr-0099-ts", "Bad Offset TS"),
+        ("rec-9999-ts", "9999-12-31T23:59:59-0800", "tr-9999-ts", "Overflow TS"),
+    ]
+    with sqlite3.connect(corrupt_src) as conn:
+        for rec_id, played_at, tid, title in anomalous_rows:
+            conn.execute(
+                """
+                INSERT INTO play_history (
+                    played_at, played_at_epoch, username, track_id, title, artist,
+                    is_transcoding, listen_duration_sec, source, source_id,
+                    duration_confidence, finalized, record_id
+                ) VALUES (?, NULL, 'corrupt_user', ?, ?, 'Artist', NULL, 60,
+                          'poller', 'legacy', 'estimated', 1, ?)
+                """,
+                (played_at, tid, title, rec_id),
+            )
+        conn.execute(
+            """
+            INSERT INTO play_attempts (
+                played_at, played_at_epoch, username, track_id, title, artist,
+                is_transcoding, duration_sec, outcome, source_id,
+                duration_confidence, record_id
+            ) VALUES (NULL, NULL, 'corrupt_user', 'tr-att-null', 'Null Attempt',
+                      'Artist', NULL, 8, 'short_play', 'legacy', 'estimated', 'att-null-ts')
+            """
+        )
+        conn.commit()
+
+    exported = await export_user_data("corrupt_user", db_path=corrupt_src)
+    assert exported["record_count"] == 4
+    assert exported["attempt_count"] == 1
+
+    restored = await import_user_data(
+        "corrupt_user", exported, merge=False, db_path=corrupt_dst
+    )
+    assert restored["imported"] == 4
+    assert restored["attempts_imported"] == 1
+    assert restored["conflicts"] == 0
+
+    replayed = await import_user_data(
+        "corrupt_user", exported, merge=True, db_path=corrupt_dst
+    )
+    assert replayed["inserted"] == 0
+    assert replayed["skipped"] == 5
+    assert replayed["conflicts"] == 0
+
+    with sqlite3.connect(corrupt_dst) as conn:
+        dst_rows = {
+            r[0]: (r[1], r[2])
+            for r in conn.execute(
+                "SELECT record_id, played_at, played_at_epoch FROM play_history"
+            ).fetchall()
+        }
+    assert dst_rows == {
+        "rec-null-ts": (None, None),
+        "rec-garbage-ts": ("2020-01-01T00:00:00GARBAGE", None),
+        "rec-0099-ts": ("2020-01-01T00:00:00+00:99", None),
+        "rec-9999-ts": ("9999-12-31T23:59:59-0800", None),
+    }
+
+    # Tampered fingerprint on a malformed/naive timestamp MUST still raise ValueError.
+    tampered = json.loads(json.dumps(exported))
+    tampered["records"][1]["fingerprint"] = "0" * 64
+    with pytest.raises(ValueError, match="ISO 8601"):
+        await import_user_data("corrupt_user", tampered, merge=True, db_path=corrupt_dst)
+
+
+# ── 9. Playlist / song-history multi-user & v0.9.6 export->restore->re-ingest ─
+
+
+@pytest.mark.asyncio
+async def test_playlist_song_history_multiuser_and_v096_archive_restore_reingest_dedup(
+    tmp_path,
+):
+    # Part A: Playlist & song-history multi-user Alice vs alice + legacy v0.9.6 key retry.
+    multi_db = str(tmp_path / "multi-importers.db")
+    await init_db(multi_db)
+
+    pl_ts = "2025-02-01T10:00:00+00:00"
+    sh_ts = "2025-02-01T11:00:00+00:00"
+    sh_epoch_ms = 1738407600 * 1000
+    with sqlite3.connect(multi_db) as conn:
+        # Pre-upgrade v0.9.6 rows without username in external_event_key, owned by 'Alice'
+        conn.execute(
+            """
+            INSERT INTO play_history (
+                played_at, username, track_id, title, artist, source,
+                source_id, source_name, duration_confidence, external_event_key
+            ) VALUES (?, 'Alice', 'tr-pl', 'Playlist Song', 'Artist', 'backfill',
+                      'srv-1', 'Home', 'unknown', ?)
+            """,
+            (pl_ts, f"backfill:srv-1:tr-pl:{pl_ts}"),
+        )
+        conn.execute(
+            """
+            INSERT INTO play_history (
+                played_at, username, track_id, title, artist, source,
+                source_id, source_name, duration_confidence, external_event_key
+            ) VALUES (?, 'Alice', 'tr-sh', 'History Song', 'Artist', 'song_history',
+                      'srv-1', 'Home', 'unknown', ?)
+            """,
+            (sh_ts, f"gsh:srv-1:tr-sh:{sh_ts}"),
+        )
+        conn.commit()
+
+    pl_entry = [{"id": "tr-pl", "title": "Playlist Song", "artist": "Artist", "played": pl_ts}]
+    sh_entry = [{"id": "tr-sh", "title": "History Song", "artist": "Artist", "playedAt": sh_epoch_ms}]
+
+    alice_upper_pl, _ = normalize_playlist_entries(
+        pl_entry, source_id="srv-1", source_name="Home", username="Alice"
+    )
+    alice_upper_sh, _ = normalize_song_history_entries(
+        sh_entry, source_id="srv-1", source_name="Home", username="Alice"
+    )
+    alice_lower_pl, _ = normalize_playlist_entries(
+        pl_entry, source_id="srv-1", source_name="Home", username="alice"
+    )
+    alice_lower_sh, _ = normalize_song_history_entries(
+        sh_entry, source_id="srv-1", source_name="Home", username="alice"
+    )
+
+    # Pre-upgrade 'Alice' retries -> 0 duplicates
+    assert await save_imported_events(alice_upper_pl + alice_upper_sh, db_path=multi_db) == 0
+    # Distinct lowercase 'alice' -> 2 inserted (neither suppressed by 'Alice''s legacy keys!)
+    assert await save_imported_events(alice_lower_pl + alice_lower_sh, db_path=multi_db) == 2
+    # Retry lowercase 'alice' -> 0 duplicates
+    assert await save_imported_events(alice_lower_pl + alice_lower_sh, db_path=multi_db) == 0
+
+    # Part B: Genuine v0.9.6 export (WITHOUT external_event_key in JSON) -> restore into
+    # empty v16 DB -> re-ingest all 3 sources (playlist, song-history, ListenBrainz) -> 0 dupes!
+    src_db = str(tmp_path / "restore-reingest-src.db")
+    dst_v096_db = str(tmp_path / "restore-reingest-v096.db")
+    dst_v010_db = str(tmp_path / "restore-reingest-v010.db")
+    await init_db(src_db)
+    await init_db(dst_v096_db)
+    await init_db(dst_v010_db)
+
+    lb_cfg = ListenBrainzIngestConfig(
+        token="secret",
+        username="reingest_user",
+        source_id="listenbrainz",
+        source_name="ListenBrainz receiver",
+    )
+    lb_ts = 1_740_000_000
+    lb_events = list(
+        parse_submission(
+            {
+                "listen_type": "single",
+                "payload": [
+                    {
+                        "listened_at": lb_ts,
+                        "track_metadata": {
+                            "artist_name": "LB Artist",
+                            "track_name": "LB Track",
+                            "release_name": "LB Album",
+                            "additional_info": {
+                                "recording_mbid": "mbid-reingest-1",
+                                "duration_ms": 180000,
+                            },
+                        },
+                    }
+                ],
+            },
+            lb_cfg,
+            now=datetime.fromtimestamp(lb_ts + 60, tz=timezone.utc),
+        ).events
+    )
+    pl_events, _ = normalize_playlist_entries(
+        [{"id": "tr-pl-re", "title": "PL Track", "artist": "PL Artist", "played": pl_ts}],
+        source_id="srv-1",
+        source_name="Home",
+        username="reingest_user",
+    )
+    sh_events, _ = normalize_song_history_entries(
+        [{"id": "tr-sh-re", "title": "SH Track", "artist": "SH Artist", "playedAt": sh_epoch_ms}],
+        source_id="srv-1",
+        source_name="Home",
+        username="reingest_user",
+    )
+    all_three = pl_events + sh_events + lb_events
+    assert await save_imported_events(all_three, db_path=src_db) == 3
+
+    v010_export = await export_user_data("reingest_user", db_path=src_db)
+    assert v010_export["record_count"] == 3
+    assert all(rec.get("external_event_key") for rec in v010_export["records"])
+
+    # Simulate a genuine v0.9.6 (141fae6) export that lacked external_event_key in the JSON.
+    v096_export = json.loads(json.dumps(v010_export))
+    for rec in v096_export["records"]:
+        rec.pop("external_event_key", None)
+
+    res_v096 = await import_user_data(
+        "reingest_user", v096_export, merge=False, db_path=dst_v096_db
+    )
+    assert res_v096["imported"] == 3 and res_v096["conflicts"] == 0
+
+    # Re-ingest all 3 events -> MUST insert 0 new rows (total stays 3, not 6)!
+    assert await save_imported_events(all_three, db_path=dst_v096_db) == 0
+    with sqlite3.connect(dst_v096_db) as conn:
+        total, keyed = conn.execute(
+            "SELECT COUNT(*), COUNT(external_event_key) FROM play_history "
+            "WHERE username = 'reingest_user'"
+        ).fetchone()
+    assert (total, keyed) == (3, 3)
+
+    # Also verify v0.10.0 export (with external_event_key) restores keys directly & skips re-ingest.
+    res_v010 = await import_user_data(
+        "reingest_user", v010_export, merge=False, db_path=dst_v010_db
+    )
+    assert res_v010["imported"] == 3 and res_v010["conflicts"] == 0
+    assert await save_imported_events(all_three, db_path=dst_v010_db) == 0
+    with sqlite3.connect(dst_v010_db) as conn:
+        total_v010 = conn.execute(
+            "SELECT COUNT(*) FROM play_history WHERE username = 'reingest_user'"
+        ).fetchone()[0]
+    assert total_v010 == 3

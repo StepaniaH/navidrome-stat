@@ -426,14 +426,19 @@ async def _encrypt_saved_credentials(db: aiosqlite.Connection, db_path: str) -> 
         await set_meta_value(db, "source_password", encrypt(fallback, key))
 
 
-_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL = (
-    "CASE "
-    "WHEN NEW.played_at GLOB '*[+-][0-9][0-9][0-9][0-9]' "
-    "THEN unixepoch(substr(NEW.played_at, 1, length(NEW.played_at) - 2) "
-    "|| ':' || substr(NEW.played_at, -2)) "
-    "ELSE unixepoch(NEW.played_at) "
-    "END"
-)
+def _normalized_played_at_epoch_sql(column: str) -> str:
+    return (
+        "CASE "
+        f"WHEN {column} GLOB '*[+-][0-9][0-9][0-9][0-9]' "
+        f"THEN unixepoch(substr({column}, 1, length({column}) - 2) "
+        f"|| ':' || substr({column}, -2)) "
+        f"ELSE unixepoch({column}) "
+        "END"
+    )
+
+
+_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL = _normalized_played_at_epoch_sql("NEW.played_at")
+_NORMALIZED_ROW_PLAYED_AT_EPOCH_SQL = _normalized_played_at_epoch_sql("played_at")
 
 
 async def _recreate_played_at_epoch_triggers_for_table(
@@ -473,27 +478,33 @@ async def _recreate_played_at_epoch_triggers_for_table(
 
 
 async def _backfill_missing_played_at_epochs(db: aiosqlite.Connection) -> None:
-    """Backfill played_at_epoch for rows whose timestamps SQLite unixepoch() skips."""
+    """Backfill valid non-SQLite timestamps and clear stale/fabricated epochs."""
     from src.windows import _played_at_to_local_datetime, datetime_to_utc_epoch
 
     for table in ("play_history", "play_attempts"):
         await _recreate_played_at_epoch_triggers_for_table(db, table)
         async with db.execute(
-            f"SELECT id, played_at FROM {table} "
-            "WHERE played_at_epoch IS NULL AND played_at IS NOT NULL"
+            f"SELECT id, played_at, played_at_epoch FROM {table} "
+            "WHERE (played_at_epoch IS NULL AND played_at IS NOT NULL) "
+            f"   OR (({_NORMALIZED_ROW_PLAYED_AT_EPOCH_SQL}) IS NULL "
+            "        AND (played_at IS NOT NULL OR played_at_epoch IS NOT NULL))"
         ) as cursor:
             rows = await cursor.fetchall()
-        updates: list[tuple[int, int]] = []
-        for row_id, played_at in rows:
-            if not isinstance(played_at, str):
-                continue
-            try:
-                dt = _played_at_to_local_datetime(played_at, timezone.utc)
-                epoch = datetime_to_utc_epoch(dt) if dt is not None else None
-            except (ValueError, OverflowError):
-                epoch = None
+        updates: list[tuple[int | None, int]] = []
+        for row_id, played_at, current_epoch in rows:
+            epoch: int | None = None
+            if isinstance(played_at, str):
+                try:
+                    dt = _played_at_to_local_datetime(played_at, timezone.utc)
+                    epoch = datetime_to_utc_epoch(dt) if dt is not None else None
+                except (ValueError, OverflowError):
+                    epoch = None
             if epoch is not None:
-                updates.append((epoch, int(row_id)))
+                if current_epoch != epoch:
+                    updates.append((epoch, int(row_id)))
+            elif current_epoch is not None:
+                # Disarm stale or previously fabricated epochs on corrupt/null timestamps.
+                updates.append((None, int(row_id)))
         if updates:
             await db.executemany(
                 f"UPDATE {table} SET played_at_epoch = ? WHERE id = ?",

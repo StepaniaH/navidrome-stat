@@ -76,6 +76,8 @@ def drop_privileges_if_root(
     if legacy_data_dir.exists():
         _prepare_data_directory(legacy_data_dir, uid, gid)
     if app_dir.exists():
+        if (app_dir / "navidrome_stats.db").exists():
+            _chown_if_needed(app_dir, uid, gid)
         for candidate in app_dir.glob("navidrome_stats.db*"):
             _chown_if_needed(candidate, uid, gid)
         legacy_key = app_dir / "secret.key"

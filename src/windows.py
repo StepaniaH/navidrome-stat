@@ -13,9 +13,17 @@ from src.schema import LEGACY_SOURCE_ID
 
 TIMEZONE_DEFAULT = "UTC"
 _UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
-_COMPACT_OFFSET_RE = re.compile(r"([Tt ]\S+?)([+-])(\d{2})(\d{2})$")
+_COMPACT_OFFSET_RE = re.compile(
+    r"^(\d{4}-?\d{2}-?\d{2}[Tt ]\d{2}:?\d{2}(?::?\d{2}(?:[.,]\d+)?)?)([+-])(\d{2})(\d{2})$"
+)
+_COMPACT_OFFSET_SEC_RE = re.compile(
+    r"^(\d{4}-?\d{2}-?\d{2}[Tt ]\d{2}:?\d{2}:?\d{2}(?:[.,]\d+)?)([+-])(\d{2})(\d{2})(\d{2})(\.\d+)?$"
+)
 _FRACTIONAL_COMMA_RE = re.compile(
-    r"(\d{2}),(\d+)(?=(?:[Zz]|[+-]\d{2}:?\d{2}(?::\d{2})?)?$)"
+    r"(\d{2}),(\d+)(?=(?:[Zz]|[+-]\d{2}:?\d{2}(?::?\d{2}(?:\.\d+)?)?)?$)"
+)
+_TRAILING_OFFSET_RE = re.compile(
+    r"([+-])(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$"
 )
 
 # Renames for the same location, not guesses or merged-zone aliases.
@@ -216,15 +224,33 @@ def _username_predicate(
     )
 
 
-def _normalize_iso_timestamp(played_at: str) -> str:
+def _normalize_iso_timestamp(played_at: str) -> str | None:
     raw = played_at.strip()
     if not raw:
-        return ""
+        return None
     if raw[-1] in ("Z", "z"):
         raw = raw[:-1] + "+00:00"
     else:
-        raw = _COMPACT_OFFSET_RE.sub(r"\1\2:\3", raw)
-    return _FRACTIONAL_COMMA_RE.sub(r"\1.\2", raw)
+        raw = _COMPACT_OFFSET_RE.sub(r"\1\2\3:\4", raw)
+        raw = _COMPACT_OFFSET_SEC_RE.sub(
+            lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}:{m.group(4)}:{m.group(5)}{m.group(6) or ''}",
+            raw,
+        )
+    raw = _FRACTIONAL_COMMA_RE.sub(r"\1.\2", raw)
+    # Reject out-of-range offset components (e.g. +00:99) that Python 3.11
+    # datetime.fromisoformat() otherwise carries into hours/minutes.
+    for sep in ("T", "t", " "):
+        sep_idx = raw.find(sep)
+        if sep_idx != -1:
+            match = _TRAILING_OFFSET_RE.search(raw[sep_idx + 1 :])
+            if match is not None:
+                hh = int(match.group(2))
+                mm = int(match.group(3))
+                ss = int(match.group(4)) if match.group(4) is not None else 0
+                if hh > 23 or mm > 59 or ss > 59:
+                    return None
+            break
+    return raw
 
 
 def _played_at_to_local_datetime(

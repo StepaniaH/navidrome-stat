@@ -20,7 +20,11 @@ from src.privacy_constants import (
 )
 from src.schema import LEGACY_SOURCE_ID
 from src.sqlite import connect_db
-from src.windows import _played_at_to_local_datetime, datetime_to_utc_epoch
+from src.windows import (
+    _normalize_iso_timestamp,
+    _played_at_to_local_datetime,
+    datetime_to_utc_epoch,
+)
 
 
 def _normalize_export_timestamp(played_at: Any) -> Any:
@@ -36,9 +40,18 @@ def _normalize_export_timestamp(played_at: Any) -> Any:
         return played_at
 
 
-def _played_at_epoch_for_import(played_at: str) -> int | None:
+def _played_at_epoch_for_import(played_at: str | None) -> int | None:
+    if not played_at or not isinstance(played_at, str):
+        return None
     parsed = _played_at_to_local_datetime(played_at, timezone.utc)
     return datetime_to_utc_epoch(parsed) if parsed is not None else None
+
+
+def _is_valid_sha256_hex(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    normalized = value.strip().lower()
+    return len(normalized) == 64 and all(char in "0123456789abcdef" for char in normalized)
 
 
 def _record_fingerprint(
@@ -49,7 +62,7 @@ def _record_fingerprint(
     canonical = {
         key: value
         for key, value in record.items()
-        if key not in {"record_id", "fingerprint", "source"}
+        if key not in {"record_id", "fingerprint", "source", "external_event_key"}
     }
     played_at = canonical.get("played_at")
     if isinstance(played_at, str):
@@ -98,6 +111,11 @@ def _row_to_archive_record(
         "source_id": row["source_id"],
         "source_name": row["source_name"],
         "duration_confidence": duration_confidence,
+        **(
+            {"external_event_key": row["external_event_key"]}
+            if row["external_event_key"]
+            else {}
+        ),
     }
 
 
@@ -139,7 +157,8 @@ async def export_user_data(username: str, db_path: str | None = None) -> dict[st
             SELECT record_id, played_at, client_name, track_id, title, artist,
                    artists, artist_id, album, album_id,
                    is_transcoding, listen_duration_sec, source, source_id,
-                   source_name, session_id, finalized, duration_confidence
+                   source_name, session_id, finalized, duration_confidence,
+                   external_event_key
             FROM play_history
             WHERE username = ?
             ORDER BY played_at_epoch ASC, id ASC
@@ -195,7 +214,9 @@ def _validate_text(value: Any, field: str, *, required: bool = False) -> str | N
 def _validate_timestamp(value: Any) -> str:
     text = _validate_text(value, "played_at", required=True)
     assert text is not None
-    normalized = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+    normalized = _normalize_iso_timestamp(text)
+    if normalized is None:
+        raise ValueError("Import played_at must be ISO 8601")
     try:
         parsed = datetime.fromisoformat(normalized)
     except ValueError as exc:
@@ -241,11 +262,40 @@ def _validate_transcoding(value: Any) -> int | None:
     raise ValueError("Import is_transcoding must be 0, 1, or null")
 
 
-def _validate_import_record(record: dict[str, Any]) -> dict[str, Any]:
+def _validate_external_event_key(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Import field must be a string: external_event_key")
+    if len(value) > 512:
+        raise ValueError("Import field is too long: external_event_key")
+    return value or None
+
+
+def _validate_import_record_core(
+    record: dict[str, Any],
+    *,
+    allow_raw_played_at: bool = False,
+) -> tuple[dict[str, Any], ValueError | None]:
     if not isinstance(record, dict):
         raise ValueError("Import records must be objects")
-    if not record.get("played_at"):
-        raise ValueError("Import record missing required field: played_at")
+    raw_played_at = record.get("played_at")
+    played_at_error: ValueError | None = None
+    if raw_played_at is None or (
+        isinstance(raw_played_at, str) and not raw_played_at.strip()
+    ):
+        if not allow_raw_played_at:
+            raise ValueError("Import record missing required field: played_at")
+        played_at = _validate_text(raw_played_at, "played_at")
+        played_at_error = ValueError("Import record missing required field: played_at")
+    else:
+        try:
+            played_at = _validate_timestamp(raw_played_at)
+        except ValueError as exc:
+            if not allow_raw_played_at:
+                raise
+            played_at = _validate_text(raw_played_at, "played_at")
+            played_at_error = exc
     track_id = _validate_text(record.get("track_id"), "track_id")
     title = _validate_text(record.get("title"), "title")
     artist = _validate_text(record.get("artist"), "artist")
@@ -254,8 +304,9 @@ def _validate_import_record(record: dict[str, Any]) -> dict[str, Any]:
     has_artist = isinstance(artist, str) and bool(artist.strip())
     if not has_track_id and not has_title and not has_artist:
         raise ValueError("Import record missing required field: track_id")
-    return {
-        "played_at": _validate_timestamp(record["played_at"]),
+    raw_source = _validate_text(record.get("source"), "source")
+    validated: dict[str, Any] = {
+        "played_at": played_at,
         "client_name": _validate_text(record.get("client_name"), "client_name"),
         "track_id": track_id,
         "title": title,
@@ -275,21 +326,44 @@ def _validate_import_record(record: dict[str, Any]) -> dict[str, Any]:
             record.get("duration_confidence")
         ),
     }
+    if raw_source and raw_source.strip():
+        validated["source"] = raw_source.strip()
+    ext_key = _validate_external_event_key(record.get("external_event_key"))
+    if ext_key is not None:
+        validated["external_event_key"] = ext_key
+    return validated, played_at_error
 
 
-def _validate_import_attempt(record: dict[str, Any]) -> dict[str, Any]:
+def _validate_import_record(record: dict[str, Any]) -> dict[str, Any]:
+    validated, _error = _validate_import_record_core(record, allow_raw_played_at=False)
+    return validated
+
+
+def _validate_import_attempt_core(
+    record: dict[str, Any],
+    *,
+    allow_raw_played_at: bool = False,
+) -> tuple[dict[str, Any], ValueError | None]:
     if not isinstance(record, dict):
         raise ValueError("Import attempts must be objects")
     duration_sec = _validate_duration(record.get("duration_sec", 0), "duration_sec")
     assert duration_sec is not None
-    validated = _validate_import_record(
+    validated, played_at_error = _validate_import_record_core(
         {
             **record,
             "listen_duration_sec": duration_sec,
-        }
+        },
+        allow_raw_played_at=allow_raw_played_at,
     )
+    validated.pop("source", None)
+    validated.pop("external_event_key", None)
     validated["duration_sec"] = validated.pop("listen_duration_sec")
     validated["outcome"] = "short_play"
+    return validated, played_at_error
+
+
+def _validate_import_attempt(record: dict[str, Any]) -> dict[str, Any]:
+    validated, _error = _validate_import_attempt_core(record, allow_raw_played_at=False)
     return validated
 
 
@@ -322,8 +396,13 @@ def _attach_import_identity(
             if normalized_fingerprint == legacy_zero_fp:
                 identity_conflict = False
     else:
-        record_id = f"legacy-{computed}-{occurrence}"
-        normalized_fingerprint = computed
+        legacy_fp = (
+            _record_fingerprint(username, kind, {**validated, "is_transcoding": 0})
+            if validated.get("is_transcoding") is None
+            else computed
+        )
+        record_id = f"legacy-{legacy_fp}-{occurrence}"
+        normalized_fingerprint = legacy_fp
         identity_conflict = False
     return {
         **validated,
@@ -346,7 +425,7 @@ async def _existing_import_fingerprints(
             SELECT record_id, played_at, client_name, track_id, title, artist,
                    artists, artist_id, album, album_id, is_transcoding,
                    listen_duration_sec, source, source_id, source_name,
-                   session_id, finalized, duration_confidence
+                   session_id, finalized, duration_confidence, external_event_key
             FROM play_history
             WHERE username = ? AND record_id = ?
         """
@@ -378,6 +457,10 @@ async def _existing_import_fingerprints(
     if record.get("is_transcoding") is None:
         candidates.extend(
             [{**candidate, "is_transcoding": 0} for candidate in list(candidates)]
+        )
+    elif record.get("is_transcoding") == 0:
+        candidates.extend(
+            [{**candidate, "is_transcoding": None} for candidate in list(candidates)]
         )
     return {_record_fingerprint(username, kind, candidate) for candidate in candidates}
 
@@ -411,7 +494,23 @@ async def import_user_data(
     occurrences: dict[tuple[str, str], int] = {}
 
     def identify(raw: dict[str, Any], kind: str) -> dict[str, Any]:
-        base = _validate_import_record(raw) if kind == "history" else _validate_import_attempt(raw)
+        can_allow_raw_played_at = (
+            format_version >= 3
+            and isinstance(raw, dict)
+            and isinstance(raw.get("record_id"), str)
+            and bool(raw["record_id"].strip())
+            and _is_valid_sha256_hex(raw.get("fingerprint"))
+        )
+        if kind == "history":
+            base, played_at_error = _validate_import_record_core(
+                raw,
+                allow_raw_played_at=can_allow_raw_played_at,
+            )
+        else:
+            base, played_at_error = _validate_import_attempt_core(
+                raw,
+                allow_raw_played_at=can_allow_raw_played_at,
+            )
         if format_version >= 5 and "artists" in raw:
             artists = raw["artists"]
             if (not isinstance(artists, list) or not 1 <= len(artists) <= 64
@@ -435,7 +534,21 @@ async def import_user_data(
             raise ValueError(
                 "Format v4 records without a duration must use estimated confidence"
             )
-        fingerprint = _record_fingerprint(username, kind, base)
+        if played_at_error is not None:
+            raw_fp = str(raw["fingerprint"]).strip().lower()
+            matched_fp = raw_fp == _record_fingerprint(username, kind, base)
+            if not matched_fp and base.get("is_transcoding") is None:
+                matched_fp = raw_fp == _record_fingerprint(
+                    username, kind, {**base, "is_transcoding": 0}
+                )
+            if not matched_fp:
+                raise played_at_error
+        if format_version < 3 and base.get("is_transcoding") is None:
+            fingerprint = _record_fingerprint(
+                username, kind, {**base, "is_transcoding": 0}
+            )
+        else:
+            fingerprint = _record_fingerprint(username, kind, base)
         occurrence_key = (kind, fingerprint)
         occurrence = occurrences.get(occurrence_key, 0)
         occurrences[occurrence_key] = occurrence + 1
@@ -490,14 +603,26 @@ async def import_user_data(
                 if record["identity_conflict"]:
                     conflicts += 1
                     continue
+                insert_ext_key = record.get("external_event_key")
+                if insert_ext_key:
+                    async with db.execute(
+                        "SELECT 1 FROM play_history WHERE external_event_key = ? LIMIT 1",
+                        (insert_ext_key,),
+                    ) as ext_cursor:
+                        if await ext_cursor.fetchone() is not None:
+                            insert_ext_key = None
+                raw_source = record.get("source")
+                insert_source = (
+                    raw_source if raw_source and raw_source != "poller" else "import"
+                )
                 cursor = await db.execute(
                     """
                     INSERT INTO play_history (
                         played_at, played_at_epoch, username, client_name, track_id,
                         title, artist, artist_id, album, album_id, is_transcoding,
                         listen_duration_sec, source, source_id, source_name,
-                        duration_confidence, record_id, artists
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        duration_confidence, external_event_key, record_id, artists
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(record_id) WHERE record_id IS NOT NULL DO NOTHING
                     """,
                     (
@@ -513,10 +638,11 @@ async def import_user_data(
                         record["album_id"],
                         record["is_transcoding"],
                         record["listen_duration_sec"],
-                        "import",
+                        insert_source,
                         record["source_id"],
                         record["source_name"],
                         record["duration_confidence"],
+                        insert_ext_key,
                         record["record_id"],
                         encode_artists(record.get("artists")),
                     ),

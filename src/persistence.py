@@ -6,15 +6,21 @@ duplicate plays. Duration only grows, lower-bound status is never erased,
 and timestamps reconcile to the latest known value.
 """
 
+import re
 import uuid
-from datetime import timezone
+from datetime import datetime, timezone
+from typing import Any
 
 from src import config
 from src.artist_credits import encode_artists
 from src.privacy_markers import event_is_after_cutoff, get_user_deletion_cutoff
 from src.schema import LEGACY_SOURCE_ID, LEGACY_SOURCE_NAME
 from src.sqlite import connect_db
-from src.windows import _played_at_to_local_datetime, datetime_to_utc_epoch
+from src.windows import (
+    _normalize_iso_timestamp,
+    _played_at_to_local_datetime,
+    datetime_to_utc_epoch,
+)
 
 
 def _path(db_path: str | None = None) -> str:
@@ -28,6 +34,32 @@ def _played_at_epoch(played_at: str | None) -> int | None:
     if dt is None:
         return None
     return datetime_to_utc_epoch(dt)
+
+
+_SQLITE_NATIVE_ISO_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$"
+)
+
+
+def _normalize_session_timestamp(value: Any) -> Any:
+    """Normalize non-SQLite parseable timestamps (basic ISO, comma, compact offset)."""
+    if not isinstance(value, str):
+        return value
+    parsed = _played_at_to_local_datetime(value, timezone.utc)
+    if parsed is None:
+        return value
+    if _SQLITE_NATIVE_ISO_RE.match(value):
+        return value
+    normalized = _normalize_iso_timestamp(value)
+    if normalized is not None:
+        try:
+            original = datetime.fromisoformat(normalized)
+            if original.tzinfo is None:
+                original = original.replace(tzinfo=timezone.utc)
+            return original.isoformat()
+        except ValueError:
+            pass
+    return parsed.isoformat()
 
 
 def _normalized_julianday_sql(column: str) -> str:
@@ -45,8 +77,12 @@ async def save_play_session(session: dict, db_path: str | None = None):
     Checkpoint retries and final updates reuse the ID to avoid duplicate rows.
     """
     path = _path(db_path)
-    played_at = session.get("last_seen_at")
+    played_at = _normalize_session_timestamp(session.get("last_seen_at"))
     played_at_epoch = _played_at_epoch(played_at)
+    finalized_at = _normalize_session_timestamp(session.get("finalized_at"))
+    checkpointed_at = _normalize_session_timestamp(
+        session.get("checkpointed_at", played_at)
+    )
     async with connect_db(path) as db:
         columns = (
             "played_at, played_at_epoch, username, client_name, track_id, title, artist, "
@@ -73,8 +109,8 @@ async def save_play_session(session: dict, db_path: str | None = None):
             session.get("session_id"),
             session.get("duration_confidence", "estimated"),
             int(bool(session.get("finalized", False))),
-            session.get("finalized_at"),
-            session.get("checkpointed_at", played_at),
+            finalized_at,
+            checkpointed_at,
             session.get("record_id") or uuid.uuid4().hex,
             encode_artists(session.get("artists")),
         )
@@ -217,16 +253,73 @@ async def save_imported_events(events: list[dict], db_path: str | None = None) -
                         event.get("played_at"), cutoff
                     ):
                         continue
-                legacy_key = event.get("legacy_external_event_key")
-                if legacy_key and isinstance(username, str) and username:
+                legacy_keys: list[str] = []
+                single_legacy = event.get("legacy_external_event_key")
+                if isinstance(single_legacy, str) and single_legacy:
+                    legacy_keys.append(single_legacy)
+                multi_legacy = event.get("legacy_external_event_keys")
+                if isinstance(multi_legacy, (list, tuple, set)):
+                    for item in multi_legacy:
+                        if isinstance(item, str) and item and item not in legacy_keys:
+                            legacy_keys.append(item)
+                if legacy_keys and isinstance(username, str) and username:
+                    placeholders = ", ".join("?" for _ in legacy_keys)
                     async with db.execute(
                         "SELECT 1 FROM play_history "
-                        "WHERE external_event_key = ? AND username = ? LIMIT 1",
-                        (legacy_key, username),
+                        f"WHERE external_event_key IN ({placeholders}) "
+                        "AND username = ? LIMIT 1",
+                        (*legacy_keys, username),
                     ) as legacy_cursor:
                         if await legacy_cursor.fetchone() is not None:
                             continue
                 played_at = event.get("played_at")
+                played_at_epoch = _played_at_epoch(played_at)
+                ext_key = event["external_event_key"]
+                if isinstance(ext_key, str) and ext_key:
+                    async with db.execute(
+                        "SELECT 1 FROM play_history WHERE external_event_key = ? LIMIT 1",
+                        (ext_key,),
+                    ) as existing_key_cursor:
+                        if await existing_key_cursor.fetchone() is not None:
+                            continue
+                    if isinstance(username, str) and username:
+                        if played_at_epoch is not None:
+                            time_sql = "played_at_epoch = ?"
+                            time_param: Any = played_at_epoch
+                        else:
+                            time_sql = "played_at = ?"
+                            time_param = played_at
+                        async with db.execute(
+                            f"""
+                            SELECT id FROM play_history
+                            WHERE external_event_key IS NULL
+                              AND source IN ('import', 'listenbrainz', 'backfill', 'song_history')
+                              AND username = ?
+                              AND COALESCE(source_id, '') = ?
+                              AND {time_sql}
+                              AND COALESCE(track_id, '') = ?
+                              AND COALESCE(title, '') = ?
+                              AND COALESCE(artist, '') = ?
+                            ORDER BY id ASC
+                            LIMIT 1
+                            """,
+                            (
+                                username,
+                                event.get("source_id") or "",
+                                time_param,
+                                event.get("track_id") or "",
+                                event.get("title") or "",
+                                event.get("artist") or "",
+                            ),
+                        ) as restored_cursor:
+                            restored_row = await restored_cursor.fetchone()
+                        if restored_row is not None:
+                            await db.execute(
+                                "UPDATE OR IGNORE play_history "
+                                "SET external_event_key = ? WHERE id = ?",
+                                (ext_key, int(restored_row[0])),
+                            )
+                            continue
                 cursor = await db.execute(
                     f"""
                     INSERT INTO play_history ({columns})
@@ -236,7 +329,7 @@ async def save_imported_events(events: list[dict], db_path: str | None = None) -
                     """,
                     (
                         played_at,
-                        _played_at_epoch(played_at),
+                        played_at_epoch,
                         event.get("username"),
                         event.get("client_name"),
                         event.get("track_id"),
@@ -255,7 +348,7 @@ async def save_imported_events(events: list[dict], db_path: str | None = None) -
                         event.get("source_id"),
                         event.get("source_name"),
                         event.get("duration_confidence", "estimated"),
-                        event["external_event_key"],
+                        ext_key,
                         event.get("record_id") or uuid.uuid4().hex,
                         encode_artists(event.get("artists")),
                     ),

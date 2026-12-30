@@ -134,6 +134,9 @@ def _normalize_entries(
             played_at=played_at,
         )
         event["external_event_key"] = (
+            f"{key_prefix}:v2:{source_id}:{username}:{track_id}:{played_at}"
+        )
+        event["legacy_external_event_key"] = (
             f"{key_prefix}:{source_id}:{track_id}:{played_at}"
         )
         event["title"] = entry.get("title")

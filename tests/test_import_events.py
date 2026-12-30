@@ -62,6 +62,9 @@ def test_playlist_entry_becomes_one_estimated_event():
     assert event["album"] == "Album X"
     assert event["played_at"] == "2024-03-24T01:00:00+00:00"
     assert event["external_event_key"] == (
+        "backfill:v2:srv-1:alice:trk-9:2024-03-24T01:00:00+00:00"
+    )
+    assert event["legacy_external_event_key"] == (
         "backfill:srv-1:trk-9:2024-03-24T01:00:00+00:00"
     )
 
@@ -96,8 +99,9 @@ def test_song_history_epoch_millis_maps_to_keyed_event():
     _assert_event_shape(event)
     assert event["source"] == "song_history"
     assert event["played_at"].startswith("2024-03-24")
-    assert event["external_event_key"].startswith("gsh:srv-1:trk-7:")
+    assert event["external_event_key"].startswith("gsh:v2:srv-1:alice:trk-7:")
     assert event["external_event_key"].endswith("+00:00")
+    assert event["legacy_external_event_key"].startswith("gsh:srv-1:trk-7:")
 
 
 def test_single_dict_payload_is_accepted_like_list():
@@ -111,4 +115,4 @@ def test_non_string_track_ids_are_stringified():
     entries = [{"id": 98123, "played": 1711242000}]
     events, _skipped = normalize_playlist_entries(entries, **SOURCE_KWARGS)
     assert events[0]["track_id"] == "98123"
-    assert "backfill:srv-1:98123:" in events[0]["external_event_key"]
+    assert "backfill:v2:srv-1:alice:98123:" in events[0]["external_event_key"]

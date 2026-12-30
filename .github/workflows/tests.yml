@@ -41,7 +41,7 @@ jobs:
         run: .venv/bin/python scripts/check_md_links.py
 
       - name: Pytest with coverage
-        run: .venv/bin/python -m pytest -q --cov=src --cov-fail-under=80 --cov-report=term-missing:skip-covered
+        run: .venv/bin/python -m pytest -q --cov=src --cov-fail-under=85 --cov-report=term-missing:skip-covered
 
       - uses: actions/setup-node@v7
         with:
