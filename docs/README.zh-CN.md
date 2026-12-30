@@ -25,4 +25,4 @@
 - [贡献指南（英文）](../CONTRIBUTING.md)
 - [添加界面语言（英文）](translations.md)
 
-应用运行后可通过 `/docs`（或 `/redoc`）查看可搜索的 API 文档，`/openapi.json` 提供接口结构。启用认证时需要管理员权限；设置 `OPENAPI_ENABLED=false` 可关闭这些路由。
+应用运行后可通过 `/docs`（英文，或 `/redoc`）查看可搜索的 API 文档，`/openapi.json` 提供接口结构。启用认证时需要管理员权限；设置 `OPENAPI_ENABLED=false` 可关闭这些路由。

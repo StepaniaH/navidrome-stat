@@ -665,6 +665,7 @@
     --app-accent: var(--accent);
     --app-on-accent: var(--accent-contrast);
     --app-success: var(--success);
+    --app-warn: var(--warning);
     --app-error: var(--danger);
 
     --page: var(--page-bg);
@@ -672,4 +673,10 @@
     --field: var(--field-bg);
     --muted: var(--text-muted);
     --dim: var(--text-dim);
+}
+
+input::placeholder,
+textarea::placeholder {
+    color: var(--text-dim);
+    opacity: 1;
 }

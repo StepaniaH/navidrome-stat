@@ -18,12 +18,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(__dirname, "..");
-const OUTPUT_DIR = path.join(ROOT, "assets", "screenshots");
+export const ROOT = path.resolve(__dirname, "..");
+export const OUTPUT_DIR = path.join(ROOT, "assets", "screenshots");
 const PORT = Number(process.env.SCREENSHOT_PORT || 39429);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 
-function resolvePython() {
+export function resolvePython() {
   const venvPy = path.join(ROOT, ".venv", "bin", "python");
   if (fs.existsSync(venvPy)) return venvPy;
   return process.env.PYTHON_BIN || "python3";
@@ -431,7 +431,7 @@ const PREFIX_TO_SLEEVE = [
   ["part", "part-tabula"],
 ];
 
-function coverSvgForKey(rawKey) {
+export function coverSvgForKey(rawKey) {
   const key = String(rawKey || "").toLowerCase();
   for (const [prefix, sleeveKey] of PREFIX_TO_SLEEVE) {
     if (key.includes(prefix)) return SLEEVE_BY_KEY.get(sleeveKey);
@@ -443,7 +443,7 @@ function coverSvgForKey(rawKey) {
   return renderSleeveSvg(SLEEVE_DESIGNS[hash % SLEEVE_DESIGNS.length]);
 }
 
-function seedSyntheticDatabase(pythonBin, dbPath) {
+export function seedSyntheticDatabase(pythonBin, dbPath) {
   const seedScript = `
 import asyncio
 import json
@@ -1248,7 +1248,7 @@ asyncio.run(main())
   console.log(result.stdout.trim());
 }
 
-async function waitForHealth(url, timeoutMs = 20_000) {
+export async function waitForHealth(url, timeoutMs = 20_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -1262,7 +1262,7 @@ async function waitForHealth(url, timeoutMs = 20_000) {
   throw new Error(`Timed out waiting for ${url}`);
 }
 
-async function waitForImages(page) {
+export async function waitForImages(page) {
   await page.evaluate(async () => {
     const imgs = [...document.querySelectorAll("img")];
     await Promise.all(
@@ -1278,7 +1278,7 @@ async function waitForImages(page) {
   });
 }
 
-async function settle(page, ms = 900) {
+export async function settle(page, ms = 900) {
   await waitForImages(page);
   await page.waitForTimeout(ms);
 }
@@ -1286,7 +1286,7 @@ async function settle(page, ms = 900) {
 /**
  * Compute a document-absolute bounding box covering all selectors (safe even after scroll).
  */
-async function clipElements(page, selectors, padding = 20, paddingY = null) {
+export async function clipElements(page, selectors, padding = 20, paddingY = null) {
   const padY = paddingY ?? padding;
   const rect = await page.evaluate(
     ({ sels, padX, padY: py }) => {
@@ -1318,47 +1318,135 @@ async function clipElements(page, selectors, padding = 20, paddingY = null) {
   return rect;
 }
 
+export async function startDemoServer(pythonBin, dbPath, port, extraEnv = {}) {
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const serverProc = spawn(
+    pythonBin,
+    ["-m", "uvicorn", "src.main:app", "--host", "127.0.0.1", "--port", String(port), "--no-access-log"],
+    {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        PYTHON_DOTENV_DISABLED: "1",
+        DATABASE_URL: dbPath,
+        NAVIDROME_URL: "",
+        NAVIDROME_USER: "",
+        NAVIDROME_PASS: "",
+        STATS_API_TOKEN: "",
+        STATS_READ_ONLY_TOKEN: "",
+        LISTENBRAINZ_INGEST_TOKEN: "",
+        LISTENBRAINZ_INGEST_USERNAME: "",
+        STATS_SUPPORTER_KEY: "",
+        STATS_SUPPORTER_SHOW_HEADER: "true",
+        ...extraEnv,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let serverLogs = "";
+  serverProc.stderr.on("data", (chunk) => {
+    serverLogs += chunk.toString();
+  });
+  await waitForHealth(`${baseUrl}/health`);
+  return {
+    proc: serverProc,
+    baseUrl,
+    getLogs: () => serverLogs,
+  };
+}
+
+export async function stopDemoServer(serverProc) {
+  if (!serverProc || serverProc.killed) return;
+  serverProc.kill("SIGTERM");
+  await new Promise((resolve) => {
+    serverProc.once("exit", resolve);
+    setTimeout(() => {
+      if (!serverProc.killed) serverProc.kill("SIGKILL");
+      resolve();
+    }, 3000);
+  });
+}
+
+export async function setupDemoRoutes(page, {
+  supporter = {
+    active: true,
+    tier: "personal",
+    issued_at: "2026-10-15",
+    show_in_header: true,
+  },
+  nowPlaying = [
+    {
+      username: "ondrej",
+      title: "II. Largo",
+      artist: "Antonín Dvořák",
+      client_name: "Feishin",
+      seconds_elapsed: 248,
+      source_name: "Prague HiFi",
+      source_id: "srv-prague",
+      track_id: "tr-dvorak-nw-2",
+    },
+  ],
+} = {}) {
+  // Serve print-inspired record-sleeve SVGs on the same origin so canvas export stays untainted
+  await page.route("**/api/coverart*", (route) => {
+    const url = new URL(route.request().url());
+    const id = url.searchParams.get("id") || url.searchParams.get("album") || "dvorak-nw";
+    route.fulfill({
+      status: 200,
+      contentType: "image/svg+xml; charset=utf-8",
+      body: coverSvgForKey(id),
+    });
+  });
+
+  await page.route("**/api/stats/album-cover*", (route) => {
+    const url = new URL(route.request().url());
+    const album = url.searchParams.get("album") || "dvorak-nw";
+    route.fulfill({
+      status: 200,
+      contentType: "image/svg+xml; charset=utf-8",
+      body: coverSvgForKey(album),
+    });
+  });
+
+  // Enrich /api/about with active Gold Vinyl Supporter badge & seal
+  if (supporter) {
+    await page.route("**/api/about", async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      body.supporter = supporter;
+      route.fulfill({ status: 200, json: body });
+    });
+  }
+
+  // Live Now Playing track with authentic cover art
+  await page.route("**/api/stats/now-playing*", (route) => {
+    route.fulfill({
+      status: 200,
+      json: nowPlaying,
+    });
+  });
+
+  // Keep collection status calm & live
+  await page.route("**/api/stats/collection-status*", (route) => {
+    route.fulfill({
+      status: 200,
+      json: { status: "live", mixed_collection: false },
+    });
+  });
+}
+
 async function main() {
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
   const pythonBin = resolvePython();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "navidrome-stat-shots-"));
   const dbPath = path.join(tmpDir, "synthetic.db");
 
-  let serverProc = null;
+  let server = null;
   let browser = null;
 
   try {
     seedSyntheticDatabase(pythonBin, dbPath);
-
-    serverProc = spawn(
-      pythonBin,
-      ["-m", "uvicorn", "src.main:app", "--host", "127.0.0.1", "--port", String(PORT), "--no-access-log"],
-      {
-        cwd: ROOT,
-        env: {
-          ...process.env,
-          PYTHON_DOTENV_DISABLED: "1",
-          DATABASE_URL: dbPath,
-          NAVIDROME_URL: "",
-          NAVIDROME_USER: "",
-          NAVIDROME_PASS: "",
-          STATS_API_TOKEN: "",
-          STATS_READ_ONLY_TOKEN: "",
-          LISTENBRAINZ_INGEST_TOKEN: "",
-          LISTENBRAINZ_INGEST_USERNAME: "",
-          STATS_SUPPORTER_KEY: "",
-          STATS_SUPPORTER_SHOW_HEADER: "true",
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-
-    let serverLogs = "";
-    serverProc.stderr.on("data", (chunk) => {
-      serverLogs += chunk.toString();
-    });
-
-    await waitForHealth(`${BASE_URL}/health`);
+    server = await startDemoServer(pythonBin, dbPath, PORT);
 
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({
@@ -1377,83 +1465,7 @@ async function main() {
     });
 
     const page = await context.newPage();
-
-    // Serve print-inspired record-sleeve SVGs on the same origin so canvas export stays untainted
-    await page.route("**/api/coverart*", (route) => {
-      const url = new URL(route.request().url());
-      const id = url.searchParams.get("id") || url.searchParams.get("album") || "dvorak-nw";
-      route.fulfill({
-        status: 200,
-        contentType: "image/svg+xml; charset=utf-8",
-        body: coverSvgForKey(id),
-      });
-    });
-
-    await page.route("**/api/stats/album-cover*", (route) => {
-      const url = new URL(route.request().url());
-      const album = url.searchParams.get("album") || "dvorak-nw";
-      route.fulfill({
-        status: 200,
-        contentType: "image/svg+xml; charset=utf-8",
-        body: coverSvgForKey(album),
-      });
-    });
-
-    // Attach source_id onto all-servers artist items on /review so Top Artists & Share Card render cover art
-    await page.route("**/api/stats/review*", async (route) => {
-      const res = await route.fetch();
-      const body = await res.json();
-      if (Array.isArray(body.top_artists)) {
-        body.top_artists = body.top_artists.map((entry) => ({
-          ...entry,
-          source_id: entry.source_id || "srv-prague",
-        }));
-      }
-      if (body.rising_artist && !body.rising_artist.source_id) {
-        body.rising_artist = { ...body.rising_artist, source_id: "srv-prague" };
-      }
-      route.fulfill({ status: 200, json: body });
-    });
-
-    // Enrich /api/about with active Gold Vinyl Supporter badge & seal
-    await page.route("**/api/about", async (route) => {
-      const res = await route.fetch();
-      const body = await res.json();
-      body.supporter = {
-        active: true,
-        tier: "personal",
-        issued_at: "2026-10-15",
-        show_in_header: true,
-      };
-      route.fulfill({ status: 200, json: body });
-    });
-
-    // Live Now Playing track with authentic cover art
-    await page.route("**/api/stats/now-playing*", (route) => {
-      route.fulfill({
-        status: 200,
-        json: [
-          {
-            username: "ondrej",
-            title: "II. Largo",
-            artist: "Antonín Dvořák",
-            client_name: "Feishin",
-            seconds_elapsed: 248,
-            source_name: "Prague HiFi",
-            source_id: "srv-prague",
-            track_id: "tr-dvorak-nw-2",
-          },
-        ],
-      });
-    });
-
-    // Keep collection status calm & live
-    await page.route("**/api/stats/collection-status*", (route) => {
-      route.fulfill({
-        status: 200,
-        json: { status: "live", mixed_collection: false },
-      });
-    });
+    await setupDemoRoutes(page);
 
     // 1. Dashboard load (Catppuccin Frappé, 30 days, UTC)
     await page.goto(`${BASE_URL}/?days=30&timezone=UTC`, { waitUntil: "networkidle" });
@@ -1567,26 +1579,21 @@ async function main() {
     fs.writeFileSync(path.join(OUTPUT_DIR, "review-share-card.png"), Buffer.from(base64, "base64"));
     console.log("Captured review-share-card.png");
 
+    const serverLogs = server.getLogs();
     if (serverLogs.includes("ERROR")) {
       console.warn("Server stderr excerpt:", serverLogs.slice(0, 600));
     }
   } finally {
     if (browser) await browser.close();
-    if (serverProc && !serverProc.killed) {
-      serverProc.kill("SIGTERM");
-      await new Promise((resolve) => {
-        serverProc.once("exit", resolve);
-        setTimeout(() => {
-          if (!serverProc.killed) serverProc.kill("SIGKILL");
-          resolve();
-        }, 3000);
-      });
-    }
+    if (server) await stopDemoServer(server.proc);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

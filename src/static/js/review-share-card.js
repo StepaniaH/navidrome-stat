@@ -104,7 +104,8 @@ function truncateText(ctx, text, maxWidth) {
 }
 
 function fitFont(ctx, text, maxWidth, startPx, minPx, weight = '700', family = SANS_FONT) {
-    for (let size = startPx; size >= minPx; size -= 2) {
+    const step = startPx - minPx <= 4 ? 0.5 : 2;
+    for (let size = startPx; size >= minPx; size -= step) {
         ctx.font = `${weight} ${size}px ${family}`;
         if (ctx.measureText(text).width <= maxWidth) return size;
     }
@@ -161,7 +162,7 @@ function drawPeekingVinylDisc(ctx, cx, cy, radius, palette) {
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.strokeStyle = palette.isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(255, 255, 255, 0.2)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
     for (let r = radius - 8; r >= radius * 0.44; r -= 5.5) {
@@ -373,9 +374,12 @@ export function renderReviewShareCard({
     ctx.restore();
 
     // 2×2 Hairline-Divided Typographic Figure Grid (NO rounded SaaS boxes!)
+    const totalListenSec = Number(review.total_listen_sec) || 0;
     const listenDisplay = Number(review.total_plays) > 0 && review.duration_quality === 'unknown'
         ? '—'
-        : formatRecordedDuration(Number(review.total_listen_sec) || 0, t);
+        : (totalListenSec >= 3600
+            ? formatDuration(totalListenSec, t)
+            : formatRecordedDuration(totalListenSec, t));
     const ledgerFigures = [
         { label: t('review.totalPlays'), value: formatNumber(review.total_plays) },
         { label: t('review.listenTime'), value: listenDisplay },
@@ -551,16 +555,17 @@ export function renderReviewShareCard({
             const statText = metric === 'listen_time' && item.total_listen_sec != null
                 ? formatDuration(item.total_listen_sec, t)
                 : t('unit.plays', { count: formatNumber(item.count) });
-            ctx.font = `600 14.5px ${MONO_FONT}`;
+            const maxStatCap = 148;
+            fitFont(ctx, statText, maxStatCap, 14, 11.5, '600', SANS_FONT);
             ctx.fillStyle = idx === 0 ? palette.text : palette.muted;
             ctx.textAlign = 'right';
             ctx.textBaseline = 'middle';
-            const statW = Math.min(116, ctx.measureText(statText).width + 8);
-            ctx.fillText(truncateText(ctx, statText, 114), side.x + sideW - 22, ry + 34);
+            const statW = Math.min(152, Math.ceil(ctx.measureText(statText).width) + 8);
+            ctx.fillText(truncateText(ctx, statText, maxStatCap), side.x + sideW - 22, ry + 34);
 
             // Title & Cross-Dimensional Subtitle
             const textX = side.x + 114;
-            const textMaxW = sideW - 114 - statW - 26;
+            const textMaxW = sideW - 114 - statW - 22;
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
             ctx.font = `${idx === 0 ? '700' : '600'} 17.5px ${SANS_FONT}`;
@@ -812,12 +817,14 @@ export function renderReviewShareCard({
 
     const supporterActive = Boolean(supporter?.active) && supporter?.show_in_header !== false;
     if (supporterActive) {
-        const tierLabel = t(
-            supporter.tier === 'patron' ? 'supporter.tier.patron' : 'supporter.tier.personal',
+        const tierBadge = t(
+            supporter.tier === 'patron' ? 'supporter.badge.patron' : 'supporter.badge.personal',
         );
-        const sealText = `${t('review.supporter.eyebrow')} · ${tierLabel}`;
-        ctx.font = `700 12.5px ${MONO_FONT}`;
-        const pillW = Math.min(440, ctx.measureText(sealText).width + 52);
+        const sealText = supporter.tier === 'patron'
+            ? `${t('review.supporter.eyebrow')} · ${tierBadge}`
+            : t('review.supporter.eyebrow');
+        fitFont(ctx, sealText, 396, 12.5, 10.5, '700', MONO_FONT);
+        const pillW = Math.min(440, Math.ceil(ctx.measureText(sealText).width) + 52);
         const pillX = rightX - pillW;
         const pillY = footerY + 4;
         const pillH = 34;
@@ -828,7 +835,7 @@ export function renderReviewShareCard({
         ctx.lineWidth = 1.25;
         ctx.stroke();
 
-        drawMiniVinyl(ctx, pillX + 19, pillY + pillH / 2, 8.5, palette.supMain, '#111620');
+        drawMiniVinyl(ctx, pillX + 19, pillY + pillH / 2, 8.5, palette.supMain, palette.surface);
         ctx.fillStyle = palette.supInk;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';

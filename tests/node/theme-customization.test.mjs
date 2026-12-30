@@ -172,22 +172,60 @@ test('applying a customization owns only its declared semantic properties', () =
     assert.equal('themeCustomization' in root.dataset, false);
 });
 
-test('inverted custom palette onto dark preset derives readable --text-dim', () => {
-    const root = createRoot();
-    const lightOnDark = {
-        accent: '#75152a',
-        background: '#f7f5f6',
-        field: '#ebe4e6',
-        muted: '#574349',
-        surface: '#ffffff',
-        text: '#1f1418',
-    };
-    const result = applyThemeCustomization(root, 'builtin-dark', lightOnDark);
-    assert.equal(result.applied, true);
-    const dim = root.style.getPropertyValue('--text-dim');
-    assert.match(dim, /^#[\da-f]{6}$/);
-    for (const bg of [lightOnDark.background, lightOnDark.surface, lightOnDark.field]) {
-        assert.ok(contrastRatio(dim, bg) >= 4.5, `--text-dim ${dim} failed contrast on ${bg}`);
+test('inverted custom palettes derive readable structural tokens and clean up completely', () => {
+    const scenarios = [
+        {
+            label: 'light custom on dark preset',
+            themeId: 'builtin-dark',
+            colors: {
+                accent: '#75152a',
+                background: '#f7f5f6',
+                field: '#ebe4e6',
+                muted: '#574349',
+                surface: '#ffffff',
+                text: '#1f1418',
+            },
+        },
+        {
+            label: 'dark custom on light preset',
+            themeId: 'nord-light',
+            colors: {
+                accent: '#6ec4ff',
+                background: '#10151c',
+                field: '#212b37',
+                muted: '#a9b7c8',
+                surface: '#171f29',
+                text: '#edf2f7',
+            },
+        },
+    ];
+
+    for (const { label, themeId, colors } of scenarios) {
+        const root = createRoot();
+        const result = applyThemeCustomization(root, themeId, colors);
+        assert.equal(result.applied, true, label);
+
+        const dim = root.style.getPropertyValue('--text-dim');
+        const border = root.style.getPropertyValue('--border');
+        const borderSoft = root.style.getPropertyValue('--border-soft');
+        const fieldHover = root.style.getPropertyValue('--field-hover');
+        const surfaceRaised = root.style.getPropertyValue('--surface-raised');
+
+        assert.match(dim, /^#[\da-f]{6}$/, `${label}: --text-dim`);
+        assert.match(border, /^#[\da-f]{6}$/, `${label}: --border`);
+        assert.match(borderSoft, /^rgba\(\d+, \d+, \d+, 0\.16\)$/, `${label}: --border-soft`);
+        assert.match(fieldHover, /^#[\da-f]{6}$/, `${label}: --field-hover`);
+        assert.match(surfaceRaised, /^#[\da-f]{6}$/, `${label}: --surface-raised`);
+
+        for (const bg of [colors.background, colors.surface, colors.field]) {
+            assert.ok(contrastRatio(dim, bg) >= 4.5, `${label}: --text-dim ${dim} failed contrast on ${bg}`);
+            assert.ok(contrastRatio(border, bg) >= 3.0, `${label}: --border ${border} failed contrast on ${bg}`);
+        }
+
+        clearThemeCustomization(root);
+        for (const token of ['--border', '--border-soft', '--field-hover', '--surface-raised', '--text-dim']) {
+            assert.equal(root.style.getPropertyValue(token), '', `${label}: ${token} was not cleared`);
+        }
     }
 });
 

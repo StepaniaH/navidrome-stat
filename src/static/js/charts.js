@@ -41,6 +41,7 @@ export function colorWithAlpha(color, alpha) {
 
 export function createThemeTokens() {
     const styles = getComputedStyle(document.documentElement);
+    const isLight = document.documentElement?.dataset?.scheme === 'light';
     const palette = FALLBACK_PALETTE.map((fallback, index) => (
         cssToken(styles, `--chart-${index + 1}`, fallback)
     ));
@@ -80,9 +81,10 @@ export function createThemeTokens() {
             colorWithAlpha(palette[2], 0.03),
         ]),
         heatmap: Object.freeze([
-            colorWithAlpha(palette[0], 0.08),
+            colorWithAlpha(dim, isLight ? 0.11 : 0.13),
+            colorWithAlpha(palette[0], 0.26),
             colorWithAlpha(palette[0], 0.5),
-            palette[0],
+            colorWithAlpha(palette[0], 0.76),
             palette[1],
         ]),
         shadow: colorWithAlpha(overlay, 0.28),

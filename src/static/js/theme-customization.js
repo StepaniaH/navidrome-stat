@@ -18,6 +18,9 @@ const DERIVED_PROPERTIES = Object.freeze([
     '--accent-strong',
     '--chart-1',
     '--surface-raised',
+    '--field-hover',
+    '--border',
+    '--border-soft',
     '--text-dim',
     '--sup-hi',
     '--sup-main',
@@ -172,9 +175,34 @@ function deriveTextDim(colors) {
     );
 }
 
-function deriveSupporterTokens(colors) {
+function deriveStructuralTokens(colors) {
+    const backgrounds = [colors.background, colors.surface, colors.field];
+    const surfaceRaised = mixHex(colors.surface, colors.field, 0.5);
+    const fieldHover = mixHex(colors.field, colors.text, 0.09);
+    const border = ensureReadableColor(
+        mixHex(colors.field, colors.text, 0.36),
+        [
+            mixHex(colors.field, colors.text, 0.48),
+            mixHex(colors.field, colors.text, 0.62),
+            colors.muted,
+            colors.text,
+        ],
+        backgrounds,
+        3.0,
+    );
+    const [r, g, b] = colorChannels(colors.text);
+    const borderSoft = `rgba(${r}, ${g}, ${b}, 0.16)`;
+    return {
+        '--surface-raised': surfaceRaised,
+        '--field-hover': fieldHover,
+        '--border': border,
+        '--border-soft': borderSoft,
+    };
+}
+
+function deriveSupporterTokens(colors, surfaceRaised) {
     const lightSurface = relativeLuminance(colors.surface) > 0.25;
-    const raised = mixHex(colors.surface, colors.field, 0.45);
+    const raised = surfaceRaised || mixHex(colors.surface, colors.field, 0.5);
     const supMain = colors.accent;
     const supHi = lightSurface
         ? mixHex(colors.accent, '#ffffff', 0.18)
@@ -210,7 +238,6 @@ function deriveSupporterTokens(colors) {
     );
 
     return {
-        '--surface-raised': raised,
         '--sup-hi': supHi,
         '--sup-main': supMain,
         '--sup-sec': supSec,
@@ -308,7 +335,11 @@ export function applyThemeCustomization(root, themeId, input) {
     root.style.setProperty('--accent-strong', mixHex(colors.accent, colors.text, 0.2));
     root.style.setProperty('--chart-1', colors.accent);
     root.style.setProperty('--text-dim', deriveTextDim(colors));
-    for (const [property, value] of Object.entries(deriveSupporterTokens(colors))) {
+    const structural = deriveStructuralTokens(colors);
+    for (const [property, value] of Object.entries(structural)) {
+        root.style.setProperty(property, value);
+    }
+    for (const [property, value] of Object.entries(deriveSupporterTokens(colors, structural['--surface-raised']))) {
         root.style.setProperty(property, value);
     }
     if (root.dataset) root.dataset.themeCustomization = fingerprint(themeId, colors);

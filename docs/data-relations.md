@@ -8,10 +8,10 @@ The Cross analysis section aggregates existing `play_history` rows across artist
 
 | Chart | Grouping | Visible items | Time & axis handling |
 | --- | --- | --- | --- |
-| Taste footprint | Catalog breadth (`unique_tracks`) × depth (`plays` or `listening time`) | Up to 24 entities | Bubble size reflects replay intensity (`plays / track`); colored by dominant daypart with median quadrant crosshairs |
-| Listening stream | Artist, album, or client × time (stacked area stream) | Top five plus `Other` at baseline | Daily through 45 days, weekly through 180 days, monthly after that |
+| Taste footprint | Catalog breadth (`unique_tracks`) × depth (`plays` or `listening time`) | Up to 24 entities | Bubble size reflects replay intensity (`plays / track`); colored by dominant daypart with median quadrant lines |
+| Listening stream | Artist, album, or client × time (stacked area chart) | Top five plus `Other` at baseline | Daily through 45 days, weekly through 180 days, monthly after that |
 | Cross-pivot matrix | `× Time of day` (four 6-hour dayparts) or `× Client` / `× Signal` | Top eight rows | Toggle inline in the card header; daypart buckets follow the selected IANA timezone |
-| Period trajectory | Previous → current connected dumbbell shift | Top eight by combined value | Shows previous hollow node, current solid node, connecting stem, and signed delta %; unavailable for all history |
+| Period trajectory | Previous → current period comparison | Top eight by combined value | Shows previous hollow node, current solid node, connecting stem, and signed delta %; unavailable for all history |
 
 All four views can measure either play count or recorded listening time. When listening time is selected, the header reports the share of plays that carry a recorded duration and the share whose duration was reported directly by the upstream player. Plays with missing durations still count toward play totals and contribute zero seconds to listening time.
 

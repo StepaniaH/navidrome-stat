@@ -29,7 +29,7 @@
                     </a>
                 </div>
                 <h1 data-i18n="page.heading">Settings</h1>
-                <p class="page-description" data-i18n="page.description">Manage connections, data boundaries, and local display preferences.</p>
+                <p class="page-description" data-i18n="page.description">Manage servers, history &amp; backups, and display preferences.</p>
             </div>
         </header>
 
@@ -126,7 +126,7 @@
                         </div>
                         <div id="serverList" class="server-list"></div>
                         <p id="serverEmpty" class="empty-line" data-i18n="source.noServers">No servers have been saved.</p>
-                        <p id="privacyFirstRun" class="empty-line hidden" data-i18n="privacy.firstRunNote">Anyone who can open this dashboard can see the listening activity collected here for every user.</p>
+                        <p id="privacyFirstRun" class="empty-line" hidden data-i18n="privacy.firstRunNote">Authentication is off — set STATS_API_TOKEN before exposing this dashboard on a shared network.</p>
                     </section>
 
                     <section class="settings-section" aria-labelledby="connectionFormTitle">
@@ -358,24 +358,12 @@
                         <p id="viewerTokensError" class="empty-line panel-inline-error" role="alert" hidden></p>
                         <p id="viewerTokensEmpty" class="empty-line" data-i18n="privacy.viewerTokensEmpty">No read-only viewer tokens have been created.</p>
                     </section>
-
-                    <section class="settings-section">
-                        <details class="privacy-details">
-                            <summary data-i18n="privacy.principles">Data boundaries</summary>
-                            <ul>
-                                <li data-i18n="privacy.principleRetention">Playback history, usernames, tracks, artists, albums, and client names are all behavioral data.</li>
-                                <li data-i18n="privacy.principleCleanup">Finite retention automatically removes expired records. Apply-now and per-user deletion show an impact preview and require confirmation.</li>
-                                <li data-i18n="privacy.principleExport">Exports contain data for the selected user only; export contents are not logged.</li>
-                                <li data-i18n="privacy.principleNotice">The operator must still confirm access boundaries, notice, backup locations, and the actual retention period.</li>
-                            </ul>
-                        </details>
-                    </section>
                 </section>
 
                 <section id="tab-preferences" class="settings-panel" role="tabpanel" aria-labelledby="tab-preferences-btn" hidden>
                     <header class="panel-heading">
                         <h2 data-i18n="preferences.heading">Preferences</h2>
-                        <p data-i18n="preferences.description">These options stay in this browser and are never uploaded to the server.</p>
+                        <p data-i18n="preferences.description">Display preferences stored locally in this browser.</p>
                     </header>
                     <section class="settings-section">
                         <div class="setting-list">
@@ -454,7 +442,7 @@
                                         <summary>
                                             <span class="theme-customization-summary">
                                                 <strong data-i18n="preferences.themeEditor.heading">Advanced theme</strong>
-                                                <span data-i18n="preferences.themeEditor.help">Fine-tune the selected preset in this browser.</span>
+                                                <span data-i18n="preferences.themeEditor.help">Fine-tune the selected preset colors.</span>
                                             </span>
                                         </summary>
                                         <div class="theme-customization-body">

@@ -120,6 +120,7 @@ const knownSources = new Map();
 let knownUsers = [];
 let shareTriggerFocus = null;
 let shareExportGeneration = 0;
+let localizeSeq = 0;
 let shareCoverState = {
     review: null,
     sourceId: '',
@@ -137,7 +138,39 @@ function initCharts() {
     circadianChart = mount('reviewCircadianChart');
 }
 
-function lineWaveOption(categories, values, { seriesName = '', valueFormatter = null } = {}) {
+function formatAxisUnit(amount, unit, fallbackSuffix, maximumFractionDigits = 0) {
+    try {
+        return new Intl.NumberFormat(i18n.getLocale(), {
+            style: 'unit',
+            unit,
+            unitDisplay: 'narrow',
+            maximumFractionDigits,
+        }).format(amount);
+    } catch (_error) {
+        const formatted = maximumFractionDigits > 0
+            ? Number(amount.toFixed(maximumFractionDigits)).toString()
+            : String(Math.round(amount));
+        return `${formatted}${fallbackSuffix}`;
+    }
+}
+
+function axisDuration(value) {
+    const seconds = Math.max(0, Number(value) || 0);
+    if (seconds >= 3600) {
+        const hours = seconds / 3600;
+        return hours >= 10
+            ? formatAxisUnit(Math.round(hours), 'hour', 'h', 0)
+            : formatAxisUnit(Number(hours.toFixed(1)), 'hour', 'h', 1);
+    }
+    if (seconds >= 60) return formatAxisUnit(Math.round(seconds / 60), 'minute', 'm', 0);
+    return formatAxisUnit(Math.round(seconds), 'second', 's', 0);
+}
+
+function lineWaveOption(
+    categories,
+    values,
+    { seriesName = '', valueFormatter = null, axisFormatter = null } = {},
+) {
     const theme = createThemeTokens();
     const base = theme.base;
     const primary = theme.palette[0];
@@ -164,7 +197,12 @@ function lineWaveOption(categories, values, { seriesName = '', valueFormatter = 
         yAxis: {
             type: 'value',
             min: 0,
-            axisLabel: { color: theme.axisText, fontSize: 11, hideOverlap: true },
+            axisLabel: {
+                color: theme.axisText,
+                fontSize: 11,
+                hideOverlap: true,
+                ...(axisFormatter ? { formatter: axisFormatter } : {}),
+            },
             splitLine: { lineStyle: { color: theme.gridLine } },
         },
         series: [{
@@ -571,6 +609,9 @@ function renderSignature(review) {
 function renderCharts(review) {
     const seriesName = t(reviewMetric === 'listen_time' ? 'metric.listenTime' : 'metric.plays');
     const valueFormatter = (value) => metricValueFormatter(value);
+    const axisFormatter = reviewMetric === 'listen_time'
+        ? (value) => axisDuration(value)
+        : (value) => num(value);
     const periodEntries = review.period === 'month' ? review.daily : review.monthly;
     const periodLabel = review.period === 'month'
         ? (entry) => entry.date.slice(8)
@@ -581,7 +622,7 @@ function renderCharts(review) {
     monthlyChart.setOption(lineWaveOption(
         periodEntries.map(periodLabel),
         periodEntries.map(metricValue),
-        { seriesName, valueFormatter },
+        { seriesName, valueFormatter, axisFormatter },
     ), true);
 
     renderMonthlyLeaders(review);
@@ -1333,6 +1374,9 @@ window.addEventListener('storage', (event) => {
     if (event.key === SUPPORTER_SYNC_STORAGE_KEY) {
         refreshSupporterSummary({ force: true });
     }
+    if (event.key === 'navidrome-language' || event.key === null) {
+        localize();
+    }
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -1589,26 +1633,31 @@ async function copyShareCard() {
 }
 
 async function localize() {
+    const seq = ++localizeSeq;
     const nextLocale = readPreference('navidrome-language', 'en');
     await ensureLocaleLoaded(i18n, nextLocale, 'dashboard', 'review');
+    if (seq !== localizeSeq) return;
     i18n.setLocale(nextLocale, { persist: false, translateDom: false });
     i18n.translate();
+    document.title = `${t('review.title')} · Navidrome Stat`;
     fillMonthSelect();
     renderSourceOptions();
     renderUserOptions();
     if (lastReview) {
-        setText('reviewPeriodChartTitle', t(lastReview.period === 'month' ? 'review.daily' : 'review.monthly'));
-        setText('reviewEmptyMessage', t(lastReview.period === 'month' ? 'review.emptyMonth' : 'review.emptyYear'));
-        setText(
-            'reviewRisingArtistHelp',
-            t(reviewMetric === 'listen_time' ? 'review.risingArtistHelpTime' : 'review.risingArtistHelp'),
+        document.getElementById('reviewSubtitle').textContent = lastReview.period === 'month'
+            ? t('review.subtitleMonth', {
+                month: `${lastReview.year}-${String(lastReview.month).padStart(2, '0')}`,
+            })
+            : t('review.subtitle', { year: String(lastReview.year) });
+        renderReviewScope(
+            lastReview.username ?? selectedUsername,
+            lastReview.source_id ?? selectedSourceId,
+            lastReview.timezone ?? resolveTimezone(),
         );
-        renderPriorYearCallout(lastReview);
-        if (lastReview.total_plays > 0) {
-            renderSignature(lastReview);
-            renderCharts(lastReview);
-        } else {
-            renderEmptyActions(lastReview);
+        renderReview(lastReview, selectedSourceId);
+        const dialog = document.getElementById('reviewShareDialog');
+        if (dialog && !dialog.hidden) {
+            ensureShareCovers(lastReview, selectedSourceId);
         }
     }
     renderSupporterSeal();

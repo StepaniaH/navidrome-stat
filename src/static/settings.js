@@ -307,6 +307,7 @@ async function bootstrapData() {
                 showLogin();
                 return;
             }
+            connectionSettings.setAuthRequired(Boolean(status.auth_required));
         }
         applyAppVersion();
         const results = await Promise.allSettled([

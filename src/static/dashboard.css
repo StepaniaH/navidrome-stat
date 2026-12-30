@@ -409,10 +409,10 @@
         }
         .player-legend-table td { overflow: hidden; white-space: nowrap; }
         .player-legend-table th:nth-child(1) { width: 25%; }
-        .player-legend-table th:nth-child(2) { width: 12%; }
-        .player-legend-table th:nth-child(3) { width: 21%; }
+        .player-legend-table th:nth-child(2) { width: 16%; }
+        .player-legend-table th:nth-child(3) { width: 19%; }
         .player-legend-table th:nth-child(4) { width: 20%; }
-        .player-legend-table th:nth-child(5) { width: 22%; }
+        .player-legend-table th:nth-child(5) { width: 20%; }
         .player-legend-table td.client-cell {
             text-align: left;
             overflow: hidden;
@@ -1281,9 +1281,9 @@
         .history-col-user { width: 15%; }
         .history-col-track { width: 25%; }
         .history-col-artist { width: 15%; }
-        .history-col-album { width: 23%; }
+        .history-col-album { width: 19%; }
         .history-col-played { width: 16%; }
-        .history-col-count { width: 6%; }
+        .history-col-count { width: 10%; }
         .history-table th,
         .history-table td {
             min-width: 0;
@@ -1471,7 +1471,7 @@
         [data-scheme="light"] .app-footer-support.is-lit .vinyl-glyph {
             color: var(--sup-main);
         }
-        @media (max-width: 1060px) {
+        @media (max-width: 1180px) {
             .dashboard-header-main {
                 display: grid;
                 grid-template-columns: minmax(0, 1fr) auto auto;
@@ -1722,7 +1722,8 @@
             cursor: pointer;
         }
         .review-period-control button[aria-pressed="true"] {
-            color: white;
+            color: var(--app-on-accent);
+            font-weight: 600;
             background: var(--app-accent);
         }
         #reviewMonthMenu { max-height: min(22rem, calc(100vh - 8rem)); overflow-y: auto; }

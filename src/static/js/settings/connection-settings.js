@@ -9,6 +9,7 @@ export function createConnectionSettings({
     confirmDelete = (message) => window.confirm(message),
 }) {
     const state = {
+        authRequired: null,
         fallback: null,
         message: null,
         passwordConfigured: false,
@@ -217,11 +218,22 @@ export function createConnectionSettings({
         }
     }
 
+    function renderFirstRunNote() {
+        const note = document.getElementById('privacyFirstRun');
+        if (!note) return;
+        note.hidden = state.servers.length !== 0 || state.authRequired !== false;
+    }
+
+    function setAuthRequired(required) {
+        state.authRequired = Boolean(required);
+        renderFirstRunNote();
+    }
+
     function renderServers() {
         const list = document.getElementById('serverList');
         list.replaceChildren();
         document.getElementById('serverEmpty').hidden = state.servers.length !== 0;
-        document.getElementById('privacyFirstRun').hidden = state.servers.length !== 0;
+        renderFirstRunNote();
         for (const server of state.servers) {
             const row = document.createElement('div');
             row.className = 'server-row';
@@ -461,5 +473,6 @@ export function createConnectionSettings({
         localize,
         mount,
         refreshStatus,
+        setAuthRequired,
     };
 }

@@ -488,13 +488,14 @@ export function createHistoricalDashboard({
         });
 
         const segmentCount = transformed.length;
-        const labelGraphics = transformed.map((seg, idx) => {
-            const isRightAligned = segmentCount === 2 && idx === 1;
+        const visibleLabels = segmentCount >= 3 ? transformed.slice(0, 2) : transformed;
+        const labelGraphics = visibleLabels.map((seg, idx) => {
+            const isRightAligned = visibleLabels.length === 2 && idx === 1;
             const pctText = `${Number(seg.playsPct).toFixed(1)}%`;
-            const text = `${seg.name} ${pctText} (${formatNumber(seg.count)})`;
+            const text = `${seg.name} ${pctText}`;
             const position = isRightAligned
                 ? { right: 2, bottom: 2 }
-                : { left: segmentCount > 2 ? `${Math.round((idx / segmentCount) * 100)}%` : 2, bottom: 2 };
+                : { left: 2, bottom: 2 };
             return {
                 type: 'group',
                 ...position,

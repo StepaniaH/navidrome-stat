@@ -27,12 +27,16 @@ let search = '';
 let controller = null;
 let generation = 0;
 let failedAppend = false;
+let lastAuth = {};
+let lastStatusKind = 'idle';
+let localeSeq = 0;
 const records = document.getElementById('listeningRecords');
 const moreButton = document.getElementById('listeningMore');
 const retryButton = document.getElementById('listeningRetry');
 const state = document.getElementById('listeningState');
 
-function renderScope(auth = {}) {
+function renderScope(auth = lastAuth) {
+    lastAuth = auth || {};
     const windowLabel = scope.startDate && scope.endDate
         ? `${scope.startDate} – ${scope.endDate}`
         : scope.days === 0 ? t('window.all') : t('listens.days', { count: scope.days });
@@ -130,6 +134,7 @@ async function loadHistory({ append = false } = {}) {
     records.setAttribute('aria-busy', 'true');
     moreButton.disabled = true;
     retryButton.hidden = true;
+    lastStatusKind = 'loading';
     state.textContent = t('listens.loading');
     const params = new URLSearchParams(buildStatsScopeQuery(scope));
     if (search) params.set('search', search);
@@ -143,10 +148,12 @@ async function loadHistory({ append = false } = {}) {
         nextCursor = page.next_cursor;
         renderRecords();
         moreButton.hidden = !nextCursor;
+        lastStatusKind = items.length ? 'loaded' : 'empty';
         state.textContent = items.length ? t('listens.loaded', { count: i18n.formatNumber(items.length) })
             : t('listens.empty');
     } catch (error) {
         if (isAbortError(error) || error instanceof UnauthorizedError || currentGeneration !== generation) return;
+        lastStatusKind = 'error';
         state.textContent = t('listens.error');
         retryButton.hidden = false;
     } finally {
@@ -183,13 +190,35 @@ document.getElementById('listeningClear').addEventListener('click', () => {
 moreButton.addEventListener('click', () => loadHistory({ append: true }));
 retryButton.addEventListener('click', () => loadHistory({ append: failedAppend }));
 
-async function bootstrap() {
+async function applyLocale() {
+    const seq = ++localeSeq;
     const nextLocale = readPreference('navidrome-language', 'en');
     await ensureLocaleLoaded(i18n, nextLocale, 'dashboard', 'review');
-    i18n.setLocale(nextLocale, { persist: false });
+    if (seq !== localeSeq) return;
+    i18n.setLocale(nextLocale, { persist: false, translateDom: false });
     i18n.translate();
     document.title = `${t('listens.title')} · Navidrome Stat`;
-    renderScope();
+    renderScope(lastAuth);
+    renderRecords();
+    if (lastStatusKind === 'loaded') {
+        state.textContent = t('listens.loaded', { count: i18n.formatNumber(items.length) });
+    } else if (lastStatusKind === 'empty') {
+        state.textContent = t('listens.empty');
+    } else if (lastStatusKind === 'error') {
+        state.textContent = t('listens.error');
+    } else if (lastStatusKind === 'loading') {
+        state.textContent = t('listens.loading');
+    }
+}
+
+window.addEventListener('storage', (event) => {
+    if (event.key === 'navidrome-language' || event.key === null) {
+        applyLocale();
+    }
+});
+
+async function bootstrap() {
+    await applyLocale();
     try {
         const response = await apiFetch('/api/auth/status');
         if (!response.ok) throw new Error('authentication status unavailable');
@@ -199,6 +228,7 @@ async function bootstrap() {
         else await loadHistory();
     } catch (error) {
         if (!(error instanceof UnauthorizedError)) {
+            lastStatusKind = 'error';
             state.textContent = t('listens.error');
             retryButton.hidden = false;
         }

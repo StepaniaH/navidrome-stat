@@ -616,6 +616,7 @@ test("review null comparison, Album Immersion copy, metric persistence, eager Sh
   expect(drawnTexts).toContain("Peak day");
   expect(drawnTexts).toContain("2026-10-19");
   expect(drawnTexts).not.toContain("Crowned month");
+  expect(drawnTexts).not.toContain("Peak month");
   expect(drawnTexts).toContain("NO. 01 ARTIST");
   expect(drawnTexts).not.toContain("NO. 01 PRESSING");
   expect(drawnTexts.some((txt) => /19 consecutive sessions/.test(txt))).toBe(true);

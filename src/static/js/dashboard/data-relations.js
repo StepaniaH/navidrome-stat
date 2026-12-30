@@ -100,14 +100,32 @@ export function createDataRelations({
         return `${t('label.play')} ${formatPlays(playCount)} · ${t('label.listening')} ${formatDuration(listenSec)}`;
     }
 
+    function formatAxisUnit(amount, unit, fallbackSuffix, maximumFractionDigits = 0) {
+        try {
+            return new Intl.NumberFormat(getLocale(), {
+                style: 'unit',
+                unit,
+                unitDisplay: 'narrow',
+                maximumFractionDigits,
+            }).format(amount);
+        } catch (_error) {
+            const formatted = maximumFractionDigits > 0
+                ? Number(amount.toFixed(maximumFractionDigits)).toString()
+                : String(Math.round(amount));
+            return `${formatted}${fallbackSuffix}`;
+        }
+    }
+
     function axisDuration(value) {
         const seconds = Math.max(0, Number(value) || 0);
         if (seconds >= 3600) {
             const hours = seconds / 3600;
-            return `${hours >= 10 ? Math.round(hours) : hours.toFixed(1).replace(/\.0$/, '')}h`;
+            return hours >= 10
+                ? formatAxisUnit(Math.round(hours), 'hour', 'h', 0)
+                : formatAxisUnit(Number(hours.toFixed(1)), 'hour', 'h', 1);
         }
-        if (seconds >= 60) return `${Math.round(seconds / 60)}m`;
-        return `${Math.round(seconds)}s`;
+        if (seconds >= 60) return formatAxisUnit(Math.round(seconds / 60), 'minute', 'm', 0);
+        return formatAxisUnit(Math.round(seconds), 'second', 's', 0);
     }
 
     function canOpenEntity(item) {
@@ -243,6 +261,7 @@ export function createDataRelations({
             return new Intl.DateTimeFormat(getLocale(), {
                 month: 'short',
                 day: 'numeric',
+                timeZone: 'UTC',
             }).format(date);
         } catch (error) {
             return String(bucket);
@@ -368,7 +387,7 @@ export function createDataRelations({
         // Place all four quadrant captions in dedicated top/bottom margin rails outside the plot grid
         // so data bubbles never sit behind or collide with quadrant text.
         const cornerStyle = {
-            fill: colorWithAlpha(chartTheme.axisText, 0.72),
+            fill: chartTheme.axisText,
             font: '500 10px ui-sans-serif, system-ui, sans-serif',
         };
         const cornerLabels = showCrosshairs

@@ -20,31 +20,31 @@ A self-hosted listening statistics dashboard for Navidrome. It collects playback
 [Website](https://navidrome-stat.stepaniah.me) · [Quick start](#quick-start) · [Documentation](docs/README.md) · [Configuration](docs/configuration.md) · [Supporters & Sponsors](#supporters--sponsors)
 
 <p align="center">
-  <img src="assets/screenshots/dashboard-frappe-top.png" alt="Navidrome Stat dashboard showing Now Playing, overview totals, Top Artists, Top Albums, Top Tracks, and client charts">
+  <img src="assets/screenshots/demo.webp" alt="Navidrome Stat interactive walkthrough: live dashboard, track detail drawer, 24-hour device handoff and cross analysis, yearly Listening Review, 1080×1350 offline Share Card, and instant light theme and multilingual switching">
 </p>
 
-## Features
-
-- **Music-First dashboard & universal drill-downs**: Live Now Playing, a 4-column editorial hairline overview ledger (plays, listening time, catalog breadth, and completion/direct-play character), podium-led **Top Artists** (with track breadth), **Top Albums**, and **Top Tracks**, plus scoped Artist, Album, Track (with Artist/Album pivots), and Client detail drawers ([using the dashboard](docs/usage.md)).
-- **Signal path, device handoff & 2×2 Cross analysis**: Compact **Clients & Signal Path** breakdown, **24-Hour Device Handoff** multi-client stream, Daily Trend, Weekday × Hour heatmap, and a 2×2 **Cross analysis** observatory (**Taste footprint** quadrant scatter, **Listening stream** stacked area, **Cross-pivot matrix** toggling `× Time of day` and `× Client`/`× Signal`, and **Period trajectory** connected dumbbell) ([data relations](docs/data-relations.md)).
-- **Listening Review & Gatefold Share Poster**: Calendar month or year reviews with implicit latest-recorded-year rollover, server/user filters, plays/time toggles, Listening Signature strip (Top-5 share, album immersion runs of 3+ consecutive album plays, completion rate, peak circadian slot), **365-day listening tapestry**, seasonal horizon wave with 12-month crowned artists, unified **7 × 24 circadian matrix**, and a 100% local `1080×1350` Gatefold Liner-Note PNG Share Poster ([using the dashboard](docs/usage.md)).
-- **Accurate collection & multi-artist attribution**: Tracks single-track repeat loops via OpenSubsonic `playbackReport`, credits collaborating artists together or separately ([artist attribution](docs/artist-attribution.md)), and supports multi-user ListenBrainz push ingestion with live `playing_now` ([collection & counting](docs/collection.md)).
-- **Privacy, access control & zero-downtime ops**: Administrator login with expiring revocable sessions, managed scoped read-only viewer tokens, 1–3,650 day retention policies, per-user JSON export/import/delete, online `.tar.gz` hot backups, and online Web artist backfill ([privacy](docs/privacy.md) · [operations](docs/operations.md)).
-- **100% local & customizable**: 8 on-demand UI languages and 18 built-in dark/light themes (9 palette families plus custom color overrides), served completely locally with zero CDN requests and zero telemetry.
-
 <details>
-<summary>More screenshots (synthetic demo data)</summary>
+<summary>Static full-resolution screenshots (synthetic demo data)</summary>
 
 <br>
 
 | | |
 | --- | --- |
-| <img src="assets/screenshots/listening-review.png" alt="Yearly Listening Review with signature ledger, 365-day listening tapestry, seasonal wave with monthly crowned artists, 7x24 circadian matrix, and top rankings"> | <img src="assets/screenshots/review-share-card.png" alt="Offline 1080x1350 Gatefold Liner-Note Listening Review PNG share poster"> |
-| <img src="assets/screenshots/dashboard-frappe-rankings.png" alt="Server Sources breakdown and Recent Plays table with cover art"> | <img src="assets/screenshots/dashboard-frappe-charts.png" alt="Clients and Signal Path, 24-Hour Device Handoff stream, Daily Trend, and Weekday by Hour heatmap"> |
-| <img src="assets/screenshots/data-relations.png" alt="2x2 Cross analysis observatory: Taste footprint scatter, Listening stream, Daypart/Client pivot matrix, and Period trajectory dumbbell"> | <img src="assets/screenshots/client-detail.png" alt="Scoped detail drawer with trend chart, rank change, top tracks, and recent plays"> |
-| <img src="assets/screenshots/theme-settings.png" alt="Theme mode cards, palette families, and custom color controls"> | |
+| <img src="assets/screenshots/dashboard-frappe-top.png" alt="Navidrome Stat dashboard showing Now Playing, overview totals, Top Artists, Top Albums, and Top Tracks"> | <img src="assets/screenshots/listening-review.png" alt="Yearly Listening Review with summary stats, daily listening calendar, monthly trend and top artists, 7x24 activity heatmap, and top rankings"> |
+| <img src="assets/screenshots/review-share-card.png" alt="Offline 1080x1350 Listening Review PNG share card rendered locally in the browser"> | <img src="assets/screenshots/dashboard-frappe-charts.png" alt="Clients and Signal Path, 24-Hour Device Handoff, Daily Trend, and Weekday by Hour heatmap"> |
+| <img src="assets/screenshots/data-relations.png" alt="Cross analysis charts: Taste footprint scatter, Listening stream, Daypart and Client pivot matrix, and Period trajectory"> | <img src="assets/screenshots/dashboard-frappe-rankings.png" alt="Server Sources breakdown and Recent Plays table with cover art"> |
+| <img src="assets/screenshots/client-detail.png" alt="Scoped detail drawer with trend chart, rank change, top tracks, and recent plays"> | <img src="assets/screenshots/theme-settings.png" alt="Theme mode cards, palette families, and custom color controls"> |
 
 </details>
+
+## Features
+
+- **Dashboard & entity drill-downs**: Live Now Playing, summary totals with catalog breadth and completion metrics, **Top Artists**, **Top Albums**, and **Top Tracks**, plus scoped detail drawers for artists, albums, tracks, and clients ([using the dashboard](docs/usage.md)).
+- **Playback charts & cross analysis**: Client and transcoding breakdowns, 24-hour device handoff, daily trends, weekday × hour heatmap, and 4 cross-analysis charts covering catalog breadth vs depth, trends over time, daypart/client matrices, and period-over-period shifts ([data relations](docs/data-relations.md)).
+- **Listening Review & offline share cards**: Monthly and yearly summaries with server/user filters, plays/time toggles, daily listening calendar, monthly top artists, 7 × 24 activity heatmap, and local `1080×1350` PNG share cards rendered in the browser ([using the dashboard](docs/usage.md)).
+- **Accurate collection & multi-artist credits**: Splits single-track repeat loops via OpenSubsonic `playbackReport`, credits collaborating artists together or separately ([artist attribution](docs/artist-attribution.md)), and supports multi-user ListenBrainz ingestion with live `playing_now` ([collection & counting](docs/collection.md)).
+- **Privacy, access control & hot backups**: Expiring revocable sessions, scoped read-only viewer tokens, 1–3,650 day retention policies, per-user JSON export/import/delete, online `.tar.gz` backups, and in-app artist backfill ([privacy](docs/privacy.md) · [operations](docs/operations.md)).
+- **Local-only & customizable**: 8 on-demand UI languages and 18 dark/light themes across 9 palette families plus custom color overrides, with zero CDN requests and zero telemetry.
 
 ## Quick start
 
@@ -113,7 +113,7 @@ Browse the full [Documentation index](docs/README.md) or jump straight to a guid
 
 ## Supporters & Sponsors
 
-A heartfelt thank-you to our very first international supporter from **Czechia** — your generosity directly inspired and fueled the `v0.10.0` overhaul!
+Thanks to our first supporter from **Czechia**, whose feedback and support kicked off the v0.10.0 release.
 
 Every feature in Navidrome Stat stays 100% free and unlocked under MIT with zero telemetry. If Navidrome Stat makes your self-hosted music library more rewarding to explore, you can support independent maintenance with:
 
