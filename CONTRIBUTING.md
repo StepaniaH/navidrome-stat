@@ -87,6 +87,14 @@ Pass `PYTHON_BIN=/path/to/python3.11` if `python3.11` is not on `PATH`. Review t
 - Follow [`docs/translations.md`](docs/translations.md) when adding a locale or editing interface copy.
 - Run `python3 scripts/check_md_links.py` after editing Markdown files.
 
+## Data preservation red line
+
+Existing user data is inviolable. Changes that touch schema migrations, database or `secret.key` paths, timestamp parsing, retention, ingest deduplication, or privacy export/import must keep upgrades lossless and idempotent without silently hiding or deleting legacy records. See [`AGENTS.md`](AGENTS.md) for the full checklist and run the regression suite before opening a pull request:
+
+```bash
+pytest -q tests/test_user_data_redline.py
+```
+
 ## Privacy
 
 Do not include real server URLs, usernames, passwords, tokens, cookies, `.env` files, databases, backups, logs, or listening history in issues, tests, documentation, or pull requests. Subsonic URLs can contain authentication parameters (`u=`, `t=`, `s=`) and must always be redacted.

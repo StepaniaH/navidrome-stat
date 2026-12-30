@@ -7,6 +7,7 @@ from httpx import ASGITransport, AsyncClient
 
 from src.database import get_summary, init_db, save_play_session
 from src.main import app
+from src.privacy_ops import IMPORT_MAX_PAYLOAD_BYTES
 
 
 @pytest.mark.asyncio
@@ -293,7 +294,7 @@ async def test_import_rejects_oversized_content_length_before_parsing():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         response = await ac.post(
             "/api/privacy/users/synthetic-user/import",
-            headers={"Content-Length": str(6 * 1024 * 1024)},
+            headers={"Content-Length": str(IMPORT_MAX_PAYLOAD_BYTES + 1)},
             content=b"{}",
         )
     assert response.status_code == 413

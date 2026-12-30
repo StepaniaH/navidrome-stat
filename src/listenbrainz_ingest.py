@@ -277,10 +277,11 @@ def _event_key(
     track_id: str,
     album: str | None,
     album_id: str | None,
+    version: str = "listenbrainz-v2",
 ) -> str:
     material = "\0".join(
         (
-            "listenbrainz-v1",
+            version,
             config.source_id,
             username,
             str(listened_at),
@@ -343,10 +344,22 @@ def _parse_event(
         track_id=track_id,
         album=album,
         album_id=album_id,
+        version="listenbrainz-v2",
     )
-    folded_username = username.casefold()
+    legacy_event_key = _event_key(
+        config=config,
+        username=username.casefold(),
+        listened_at=listened_at,
+        artist=artist,
+        title=title,
+        track_id=track_id,
+        album=album,
+        album_id=album_id,
+        version="listenbrainz-v1",
+    )
     event: dict[str, Any] = {
         "external_event_key": event_key,
+        "legacy_external_event_key": legacy_event_key,
         "played_at": played_at,
         "username": username,
         "client_name": client_name,
@@ -364,17 +377,6 @@ def _parse_event(
         "source_id": config.source_id,
         "source_name": config.source_name,
     }
-    if folded_username != username:
-        event["legacy_external_event_key"] = _event_key(
-            config=config,
-            username=folded_username,
-            listened_at=listened_at,
-            artist=artist,
-            title=title,
-            track_id=track_id,
-            album=album,
-            album_id=album_id,
-        )
     return event
 
 

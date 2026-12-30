@@ -71,7 +71,7 @@ test("review page renders the yearly summary", async ({ page }) => {
   await expect
     .poll(() =>
       page.evaluate(() =>
-        echarts.getInstanceByDom(document.getElementById("reviewMonthlyChart")).getOption().series[0].data.length,
+        echarts.getInstanceByDom(document.getElementById("reviewMonthlyChart"))?.getOption()?.series?.[0]?.data?.length ?? 0,
       ),
     )
     .toBe(12);
@@ -88,7 +88,7 @@ test("review page switches years through the selector", async ({ page }) => {
     .poll(() =>
       page.evaluate(() => {
         const chart = echarts.getInstanceByDom(document.getElementById("reviewMonthlyChart"));
-        return Boolean(chart && chart.getOption().series[0].data.length);
+        return Boolean(chart?.getOption()?.series?.[0]?.data?.length);
       }),
     )
     .toBe(true);
@@ -188,7 +188,7 @@ test("review distribution charts switch between plays and listening time", async
     .poll(() =>
       page.evaluate(() => {
         const chart = echarts.getInstanceByDom(document.getElementById("reviewMonthlyChart"));
-        return Boolean(chart && chart.getOption().series[0].data.length);
+        return Boolean(chart?.getOption()?.series?.[0]?.data?.length);
       }),
     )
     .toBe(true);
@@ -217,7 +217,7 @@ test("review charts redraw from the resolved theme tokens", async ({ page }) => 
     .poll(() =>
       page.evaluate(() => {
         const chart = echarts.getInstanceByDom(document.getElementById("reviewMonthlyChart"));
-        return Boolean(chart && chart.getOption().series[0].data.length);
+        return Boolean(chart?.getOption()?.series?.[0]?.data?.length);
       }),
     )
     .toBe(true);

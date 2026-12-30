@@ -5,12 +5,18 @@ bounds are computed on local calendars before UTC conversion so DST
 transitions keep their day boundaries.
 """
 
-from datetime import date, datetime, time, timedelta, timezone
+import re
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from src.schema import LEGACY_SOURCE_ID
 
 TIMEZONE_DEFAULT = "UTC"
+_UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_COMPACT_OFFSET_RE = re.compile(r"([Tt ]\S+?)([+-])(\d{2})(\d{2})$")
+_FRACTIONAL_COMMA_RE = re.compile(
+    r"(\d{2}),(\d+)(?=(?:[Zz]|[+-]\d{2}:?\d{2}(?::\d{2})?)?$)"
+)
 
 # Renames for the same location, not guesses or merged-zone aliases.
 # Source: https://data.iana.org/time-zones/tzdb/backward
@@ -45,18 +51,39 @@ def resolve_timezone(timezone_name: str | None) -> ZoneInfo:
         raise ValueError(str(exc)) from exc
 
 
+def datetime_to_utc_epoch(dt: datetime) -> int | None:
+    """Convert a datetime to exact floor Unix seconds across years 0001..9999."""
+    try:
+        utc_dt = (
+            dt.astimezone(timezone.utc)
+            if dt.tzinfo is not None
+            else dt.replace(tzinfo=timezone.utc)
+        )
+    except (ValueError, OverflowError):
+        return None
+    delta = utc_dt - _UNIX_EPOCH
+    return delta.days * 86400 + delta.seconds
+
+
 def utc_instant(dt: datetime) -> str:
     """Format an aware datetime for SQLite instant comparisons.
 
     SQLite ``datetime()`` normalizes stored ISO 8601 timestamps to this UTC form.
     """
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    utc_dt = dt.astimezone(timezone.utc)
+    return (
+        f"{utc_dt.year:04d}-{utc_dt.month:02d}-{utc_dt.day:02d} "
+        f"{utc_dt.hour:02d}:{utc_dt.minute:02d}:{utc_dt.second:02d}"
+    )
 
 
 def _utc_epoch(instant: str) -> int:
     """Convert an internally formatted UTC instant to Unix seconds."""
-    parsed = datetime.strptime(instant, "%Y-%m-%d %H:%M:%S")
-    return int(parsed.replace(tzinfo=timezone.utc).timestamp())
+    parsed = datetime.fromisoformat(instant)
+    epoch = datetime_to_utc_epoch(parsed)
+    if epoch is None:
+        raise ValueError(f"Invalid UTC instant: {instant!r}")
+    return epoch
 
 
 def _window_bounds(days: int, tz: ZoneInfo) -> tuple[str | None, str | None]:
@@ -165,7 +192,7 @@ def _source_predicate(
         return predicate, params
     if source_id == LEGACY_SOURCE_ID:
         return (
-            f"({predicate}) AND ({column} = ? OR {column} IS NULL)",
+            f"({predicate}) AND ({column} = ? OR {column} IS NULL OR {column} = '')",
             [*params, source_id],
         )
     return (
@@ -189,26 +216,36 @@ def _username_predicate(
     )
 
 
+def _normalize_iso_timestamp(played_at: str) -> str:
+    raw = played_at.strip()
+    if not raw:
+        return ""
+    if raw[-1] in ("Z", "z"):
+        raw = raw[:-1] + "+00:00"
+    else:
+        raw = _COMPACT_OFFSET_RE.sub(r"\1\2:\3", raw)
+    return _FRACTIONAL_COMMA_RE.sub(r"\1.\2", raw)
+
+
 def _played_at_to_local_datetime(
     played_at: str,
-    tz: ZoneInfo,
+    tz: tzinfo,
 ) -> datetime | None:
-    if not played_at:
+    if not isinstance(played_at, str):
         return None
-    raw = played_at.strip()
-    if raw.endswith("Z"):
-        raw = raw[:-1] + "+00:00"
+    raw = _normalize_iso_timestamp(played_at)
+    if not raw:
+        return None
     try:
         dt = datetime.fromisoformat(raw)
     except ValueError:
-        try:
-            dt = datetime.strptime(played_at[:19], "%Y-%m-%dT%H:%M:%S")
-            dt = dt.replace(tzinfo=timezone.utc)
-        except ValueError:
-            return None
+        return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(tz)
+    try:
+        return dt.astimezone(tz)
+    except (ValueError, OverflowError):
+        return None
 
 
 def _played_at_to_local_date(played_at: str, tz: ZoneInfo) -> date | None:

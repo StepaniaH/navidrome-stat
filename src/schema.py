@@ -459,8 +459,11 @@ async def _recreate_played_at_epoch_triggers_for_table(
         CREATE TRIGGER trg_{table}_played_at_epoch_update
         AFTER UPDATE OF played_at ON {table}
         FOR EACH ROW
-        WHEN ({_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL}) IS NOT NULL
-         AND NEW.played_at_epoch IS NOT ({_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL})
+        WHEN (({_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL}) IS NOT NULL
+              AND NEW.played_at_epoch IS NOT ({_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL}))
+          OR (({_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL}) IS NULL
+              AND NEW.played_at_epoch IS OLD.played_at_epoch
+              AND NEW.played_at_epoch IS NOT NULL)
         BEGIN
             UPDATE {table}
             SET played_at_epoch = ({_NORMALIZED_NEW_PLAYED_AT_EPOCH_SQL})
@@ -471,7 +474,7 @@ async def _recreate_played_at_epoch_triggers_for_table(
 
 async def _backfill_missing_played_at_epochs(db: aiosqlite.Connection) -> None:
     """Backfill played_at_epoch for rows whose timestamps SQLite unixepoch() skips."""
-    from src.windows import _played_at_to_local_datetime, _utc_epoch, utc_instant
+    from src.windows import _played_at_to_local_datetime, datetime_to_utc_epoch
 
     for table in ("play_history", "play_attempts"):
         await _recreate_played_at_epoch_triggers_for_table(db, table)
@@ -484,9 +487,13 @@ async def _backfill_missing_played_at_epochs(db: aiosqlite.Connection) -> None:
         for row_id, played_at in rows:
             if not isinstance(played_at, str):
                 continue
-            dt = _played_at_to_local_datetime(played_at, timezone.utc)
-            if dt is not None:
-                updates.append((_utc_epoch(utc_instant(dt)), int(row_id)))
+            try:
+                dt = _played_at_to_local_datetime(played_at, timezone.utc)
+                epoch = datetime_to_utc_epoch(dt) if dt is not None else None
+            except (ValueError, OverflowError):
+                epoch = None
+            if epoch is not None:
+                updates.append((epoch, int(row_id)))
         if updates:
             await db.executemany(
                 f"UPDATE {table} SET played_at_epoch = ? WHERE id = ?",

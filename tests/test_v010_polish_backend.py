@@ -1563,6 +1563,7 @@ async def test_listenbrainz_pre_upgrade_case_folded_event_key_retry_compat(
         track_id=tid,
         album="Works",
         album_id=None,
+        version="listenbrainz-v1",
     )
     legacy_key_other_user = _event_key(
         config=cfg,
@@ -1573,6 +1574,7 @@ async def test_listenbrainz_pre_upgrade_case_folded_event_key_retry_compat(
         track_id=tid,
         album="Works",
         album_id=None,
+        version="listenbrainz-v1",
     )
     with sqlite3.connect(polish_db) as conn:
         # Row 1: pre-upgrade Alice stored with case-folded key & username='Alice'

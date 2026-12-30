@@ -592,7 +592,7 @@ export default {
         ['privacy.exportFailed', 'Ошибка экспорта.'],
         ['privacy.importConfirm', 'Импортировать {records} прослушиваний и {attempts} попыток для “{username}”?'],
         ['privacy.importSuccess', 'Импортировано {records} прослушиваний и {attempts} попыток; пропущено {skipped} дубликатов; найдено {conflicts} конфликтов.'],
-        ['privacy.importTooLarge', 'Файлы импорта не могут превышать 5 МиБ.'],
+        ['privacy.importTooLarge', 'Файлы импорта не могут превышать 32 МиБ.'],
         ['privacy.importFailed', 'Сбой импорта. Проверьте формат JSON и имя пользователя.'],
         ['privacy.deleteConfirm', 'Это действие нельзя отменить.\n\n{preview}\n\nУдалить все данные воспроизведения для “{username}”?'],
         ['privacy.deleteSuccess', 'Удалено {count} записей.'],

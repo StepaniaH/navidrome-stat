@@ -27,6 +27,9 @@ def decode_cursor(cursor: str | None) -> tuple[int, int] | None:
         raise ValueError("Invalid history cursor") from exc
 
 
+_UNDATED_SENTINEL = -(2**62)
+
+
 async def get_listening_history(
     scope: StatsScope,
     *,
@@ -38,23 +41,28 @@ async def get_listening_history(
     """Return recordings, never grouped tracks; search treats wildcards literally."""
     position = decode_cursor(cursor)
     predicate, params = scope_predicate(scope)
-    predicate += " AND played_at_epoch IS NOT NULL"
+    bounded = scope.days > 0 or scope.start_date is not None or scope.end_date is not None
+    if bounded:
+        predicate += " AND played_at_epoch IS NOT NULL"
+        sort_epoch_sql = "played_at_epoch"
+    else:
+        sort_epoch_sql = f"COALESCE(played_at_epoch, {_UNDATED_SENTINEL})"
     if search.strip():
         term = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         predicate += " AND (title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\' OR album LIKE ? ESCAPE '\\')"
         params.extend([f"%{term}%"] * 3)
     if position:
-        predicate += " AND (played_at_epoch, id) < (?, ?)"
+        predicate += f" AND ({sort_epoch_sql}, id) < (?, ?)"
         params.extend(position)
     async with connect_db(db_path or config.DATABASE_PATH) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            f"""SELECT id, played_at_epoch, played_at, username, client_name,
+            f"""SELECT id, {sort_epoch_sql} AS sort_epoch, played_at, username, client_name,
                        track_id, title, artist, album, album_id,
-                       COALESCE(source_id, 'legacy') AS source_id, source_name,
+                       COALESCE(NULLIF(source_id, ''), 'legacy') AS source_id, source_name,
                        listen_duration_sec, source, session_id, finalized, duration_confidence
                 FROM play_history WHERE {predicate}
-                ORDER BY played_at_epoch DESC, id DESC LIMIT ?""",
+                ORDER BY {sort_epoch_sql} DESC, id DESC LIMIT ?""",
             [*params, limit + 1],
         ) as query:
             rows = await query.fetchall()
@@ -73,13 +81,13 @@ async def get_listening_history(
                 )
             }
         )
-        for key in ("id", "played_at_epoch", "session_id", "finalized", "duration_confidence"):
+        for key in ("id", "sort_epoch", "session_id", "finalized", "duration_confidence"):
             item.pop(key)
         items.append(item)
     next_cursor = None
     if len(rows) > limit:
         last = rows[limit - 1]
         next_cursor = base64.urlsafe_b64encode(
-            f"{last['played_at_epoch']}:{last['id']}".encode("ascii")
+            f"{last['sort_epoch']}:{last['id']}".encode("ascii")
         ).decode("ascii")
     return {"items": items, "next_cursor": next_cursor}

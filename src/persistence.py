@@ -14,7 +14,7 @@ from src.artist_credits import encode_artists
 from src.privacy_markers import event_is_after_cutoff, get_user_deletion_cutoff
 from src.schema import LEGACY_SOURCE_ID, LEGACY_SOURCE_NAME
 from src.sqlite import connect_db
-from src.windows import _played_at_to_local_datetime, _utc_epoch, utc_instant
+from src.windows import _played_at_to_local_datetime, datetime_to_utc_epoch
 
 
 def _path(db_path: str | None = None) -> str:
@@ -27,7 +27,16 @@ def _played_at_epoch(played_at: str | None) -> int | None:
     dt = _played_at_to_local_datetime(played_at, timezone.utc)
     if dt is None:
         return None
-    return _utc_epoch(utc_instant(dt))
+    return datetime_to_utc_epoch(dt)
+
+
+def _normalized_julianday_sql(column: str) -> str:
+    return (
+        f"CASE WHEN {column} GLOB '*[+-][0-9][0-9][0-9][0-9]' "
+        f"THEN julianday(substr({column}, 1, length({column}) - 2) "
+        f"|| ':' || substr({column}, -2)) "
+        f"ELSE julianday({column}) END"
+    )
 
 
 async def save_play_session(session: dict, db_path: str | None = None):
@@ -70,6 +79,12 @@ async def save_play_session(session: dict, db_path: str | None = None):
             encode_artists(session.get("artists")),
         )
         if session.get("session_id"):
+            excl_played_jd = _normalized_julianday_sql("excluded.played_at")
+            hist_played_jd = _normalized_julianday_sql("play_history.played_at")
+            excl_final_jd = _normalized_julianday_sql("excluded.finalized_at")
+            hist_final_jd = _normalized_julianday_sql("play_history.finalized_at")
+            excl_chk_jd = _normalized_julianday_sql("excluded.checkpointed_at")
+            hist_chk_jd = _normalized_julianday_sql("play_history.checkpointed_at")
             await db.execute(
                 f"""
                 INSERT INTO play_history ({columns})
@@ -78,13 +93,12 @@ async def save_play_session(session: dict, db_path: str | None = None):
                     played_at=CASE
                         WHEN play_history.played_at IS NULL THEN excluded.played_at
                         WHEN excluded.played_at IS NULL THEN play_history.played_at
-                        WHEN julianday(excluded.played_at) IS NOT NULL
-                            AND julianday(play_history.played_at) IS NOT NULL
-                            AND julianday(excluded.played_at)
-                                >= julianday(play_history.played_at)
+                        WHEN ({excl_played_jd}) IS NOT NULL
+                            AND ({hist_played_jd}) IS NOT NULL
+                            AND ({excl_played_jd}) >= ({hist_played_jd})
                             THEN excluded.played_at
-                        WHEN (julianday(excluded.played_at) IS NULL
-                              OR julianday(play_history.played_at) IS NULL)
+                        WHEN (({excl_played_jd}) IS NULL
+                              OR ({hist_played_jd}) IS NULL)
                             AND excluded.played_at_epoch IS NOT NULL
                             AND (play_history.played_at_epoch IS NULL
                                  OR excluded.played_at_epoch >= play_history.played_at_epoch)
@@ -94,13 +108,12 @@ async def save_play_session(session: dict, db_path: str | None = None):
                     played_at_epoch=CASE
                         WHEN play_history.played_at IS NULL THEN excluded.played_at_epoch
                         WHEN excluded.played_at IS NULL THEN play_history.played_at_epoch
-                        WHEN julianday(excluded.played_at) IS NOT NULL
-                            AND julianday(play_history.played_at) IS NOT NULL
-                            AND julianday(excluded.played_at)
-                                >= julianday(play_history.played_at)
+                        WHEN ({excl_played_jd}) IS NOT NULL
+                            AND ({hist_played_jd}) IS NOT NULL
+                            AND ({excl_played_jd}) >= ({hist_played_jd})
                             THEN excluded.played_at_epoch
-                        WHEN (julianday(excluded.played_at) IS NULL
-                              OR julianday(play_history.played_at) IS NULL)
+                        WHEN (({excl_played_jd}) IS NULL
+                              OR ({hist_played_jd}) IS NULL)
                             AND excluded.played_at_epoch IS NOT NULL
                             AND (play_history.played_at_epoch IS NULL
                                  OR excluded.played_at_epoch >= play_history.played_at_epoch)
@@ -146,8 +159,7 @@ async def save_play_session(session: dict, db_path: str | None = None):
                             THEN excluded.finalized_at
                         WHEN excluded.finalized_at IS NULL
                             THEN play_history.finalized_at
-                        WHEN julianday(excluded.finalized_at)
-                            >= julianday(play_history.finalized_at)
+                        WHEN ({excl_final_jd}) >= ({hist_final_jd})
                             THEN excluded.finalized_at
                         ELSE play_history.finalized_at
                     END,
@@ -156,8 +168,7 @@ async def save_play_session(session: dict, db_path: str | None = None):
                             THEN excluded.checkpointed_at
                         WHEN excluded.checkpointed_at IS NULL
                             THEN play_history.checkpointed_at
-                        WHEN julianday(excluded.checkpointed_at)
-                            >= julianday(play_history.checkpointed_at)
+                        WHEN ({excl_chk_jd}) >= ({hist_chk_jd})
                             THEN excluded.checkpointed_at
                         ELSE play_history.checkpointed_at
                     END

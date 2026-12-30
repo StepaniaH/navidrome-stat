@@ -61,13 +61,26 @@ def _prepare_data_directory(data_dir: Path, uid: int, gid: int) -> None:
             _chown_if_needed(root_path / name, uid, gid)
 
 
-def drop_privileges_if_root(*, data_dir: Path = Path("/data")) -> None:
+def drop_privileges_if_root(
+    *,
+    data_dir: Path = Path("/data"),
+    app_dir: Path = Path("/app"),
+) -> None:
     """When running as UID 0, align ``data_dir`` ownership and drop to PUID/PGID."""
     if os.getuid() != 0:
         return
     uid = _parse_posix_id(os.getenv("PUID"), default=DEFAULT_UID)
     gid = _parse_posix_id(os.getenv("PGID"), default=DEFAULT_GID)
     _prepare_data_directory(data_dir, uid, gid)
+    legacy_data_dir = app_dir / ".data"
+    if legacy_data_dir.exists():
+        _prepare_data_directory(legacy_data_dir, uid, gid)
+    if app_dir.exists():
+        for candidate in app_dir.glob("navidrome_stats.db*"):
+            _chown_if_needed(candidate, uid, gid)
+        legacy_key = app_dir / "secret.key"
+        if legacy_key.exists():
+            _chown_if_needed(legacy_key, uid, gid)
     if gid != 0 or uid != 0:
         os.setgroups([])
         os.setgid(gid)

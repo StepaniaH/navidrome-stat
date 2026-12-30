@@ -18,7 +18,27 @@ from src.privacy_constants import (
     IMPORT_MAX_TEXT_LENGTH,
     SUPPORTED_IMPORT_FORMAT_VERSIONS,
 )
+from src.schema import LEGACY_SOURCE_ID
 from src.sqlite import connect_db
+from src.windows import _played_at_to_local_datetime, datetime_to_utc_epoch
+
+
+def _normalize_export_timestamp(played_at: Any) -> Any:
+    if not isinstance(played_at, str):
+        return played_at
+    try:
+        _validate_timestamp(played_at)
+        return played_at
+    except ValueError:
+        parsed = _played_at_to_local_datetime(played_at, timezone.utc)
+        if parsed is not None:
+            return parsed.isoformat()
+        return played_at
+
+
+def _played_at_epoch_for_import(played_at: str) -> int | None:
+    parsed = _played_at_to_local_datetime(played_at, timezone.utc)
+    return datetime_to_utc_epoch(parsed) if parsed is not None else None
 
 
 def _record_fingerprint(
@@ -33,7 +53,10 @@ def _record_fingerprint(
     }
     played_at = canonical.get("played_at")
     if isinstance(played_at, str):
-        canonical["played_at"] = _validate_timestamp(played_at)
+        try:
+            canonical["played_at"] = _validate_timestamp(played_at)
+        except ValueError:
+            canonical["played_at"] = played_at
     encoded = json.dumps(
         [kind, username, canonical],
         ensure_ascii=False,
@@ -60,7 +83,7 @@ def _row_to_archive_record(
         duration_confidence = quality if quality != "unknown" else "estimated"
     return {
         "record_id": row["record_id"],
-        "played_at": row["played_at"],
+        "played_at": _normalize_export_timestamp(row["played_at"]),
         "client_name": row["client_name"],
         "track_id": row["track_id"],
         "title": row["title"],
@@ -89,7 +112,7 @@ def _row_to_legacy_export_record(row: aiosqlite.Row) -> dict[str, Any]:
 def _row_to_export_attempt(row: aiosqlite.Row) -> dict[str, Any]:
     return {
         "record_id": row["record_id"],
-        "played_at": row["played_at"],
+        "played_at": _normalize_export_timestamp(row["played_at"]),
         "client_name": row["client_name"],
         "track_id": row["track_id"],
         "title": row["title"],
@@ -172,14 +195,17 @@ def _validate_text(value: Any, field: str, *, required: bool = False) -> str | N
 def _validate_timestamp(value: Any) -> str:
     text = _validate_text(value, "played_at", required=True)
     assert text is not None
-    normalized = text[:-1] + "+00:00" if text.endswith("Z") else text
+    normalized = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
     try:
         parsed = datetime.fromisoformat(normalized)
     except ValueError as exc:
         raise ValueError("Import played_at must be ISO 8601") from exc
     if parsed.tzinfo is None:
         raise ValueError("Import played_at must include a timezone")
-    return parsed.astimezone(timezone.utc).isoformat()
+    try:
+        return parsed.astimezone(timezone.utc).isoformat()
+    except OverflowError as exc:
+        raise ValueError("Import played_at is out of range") from exc
 
 
 def _validate_duration(
@@ -205,27 +231,35 @@ def _validate_duration_confidence(value: Any) -> str:
     return "estimated"
 
 
-def _validate_transcoding(value: Any) -> int:
-    if value in (None, False, 0):
+def _validate_transcoding(value: Any) -> int | None:
+    if value is None:
+        return None
+    if value in (False, 0):
         return 0
     if value in (True, 1):
         return 1
-    raise ValueError("Import is_transcoding must be 0 or 1")
+    raise ValueError("Import is_transcoding must be 0, 1, or null")
 
 
 def _validate_import_record(record: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(record, dict):
         raise ValueError("Import records must be objects")
-    required = ("played_at", "track_id")
-    for field in required:
-        if not record.get(field):
-            raise ValueError(f"Import record missing required field: {field}")
+    if not record.get("played_at"):
+        raise ValueError("Import record missing required field: played_at")
+    track_id = _validate_text(record.get("track_id"), "track_id")
+    title = _validate_text(record.get("title"), "title")
+    artist = _validate_text(record.get("artist"), "artist")
+    has_track_id = isinstance(track_id, str) and bool(track_id.strip())
+    has_title = isinstance(title, str) and bool(title.strip())
+    has_artist = isinstance(artist, str) and bool(artist.strip())
+    if not has_track_id and not has_title and not has_artist:
+        raise ValueError("Import record missing required field: track_id")
     return {
         "played_at": _validate_timestamp(record["played_at"]),
         "client_name": _validate_text(record.get("client_name"), "client_name"),
-        "track_id": _validate_text(record["track_id"], "track_id", required=True),
-        "title": _validate_text(record.get("title"), "title"),
-        "artist": _validate_text(record.get("artist"), "artist"),
+        "track_id": track_id,
+        "title": title,
+        "artist": artist,
         "artist_id": _validate_text(record.get("artist_id"), "artist_id"),
         "album": _validate_text(record.get("album"), "album"),
         "album_id": _validate_text(record.get("album_id"), "album_id"),
@@ -281,6 +315,12 @@ def _attach_import_identity(
         ):
             raise ValueError("Import fingerprint must be a SHA-256 hex digest")
         identity_conflict = normalized_fingerprint != computed
+        if identity_conflict and validated.get("is_transcoding") is None:
+            legacy_zero_fp = _record_fingerprint(
+                username, kind, {**validated, "is_transcoding": 0}
+            )
+            if normalized_fingerprint == legacy_zero_fp:
+                identity_conflict = False
     else:
         record_id = f"legacy-{computed}-{occurrence}"
         normalized_fingerprint = computed
@@ -293,14 +333,14 @@ def _attach_import_identity(
     }
 
 
-async def _existing_import_fingerprint(
+async def _existing_import_fingerprints(
     db: aiosqlite.Connection,
     *,
     username: str,
     kind: str,
     record_id: str,
     format_version: int,
-) -> str | None:
+) -> set[str]:
     if kind == "history":
         query = """
             SELECT record_id, played_at, client_name, track_id, title, artist,
@@ -327,11 +367,19 @@ async def _existing_import_fingerprint(
     async with db.execute(query, (username, record_id)) as cursor:
         row = await cursor.fetchone()
     if row is None:
-        return None
+        return set()
     record = converter(row)
     if format_version < 5:
         record.pop("artists", None)
-    return _record_fingerprint(username, kind, record)
+    candidates = [record]
+    if record.get("source_id") == LEGACY_SOURCE_ID:
+        candidates.append({**record, "source_id": None})
+        candidates.append({**record, "source_id": ""})
+    if record.get("is_transcoding") is None:
+        candidates.extend(
+            [{**candidate, "is_transcoding": 0} for candidate in list(candidates)]
+        )
+    return {_record_fingerprint(username, kind, candidate) for candidate in candidates}
 
 
 async def import_user_data(
@@ -445,15 +493,16 @@ async def import_user_data(
                 cursor = await db.execute(
                     """
                     INSERT INTO play_history (
-                        played_at, username, client_name, track_id,
+                        played_at, played_at_epoch, username, client_name, track_id,
                         title, artist, artist_id, album, album_id, is_transcoding,
                         listen_duration_sec, source, source_id, source_name,
                         duration_confidence, record_id, artists
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(record_id) WHERE record_id IS NOT NULL DO NOTHING
                     """,
                     (
                         record["played_at"],
+                        _played_at_epoch_for_import(record["played_at"]),
                         username,
                         record["client_name"],
                         record["track_id"],
@@ -475,14 +524,14 @@ async def import_user_data(
                 if cursor.rowcount:
                     inserted += 1
                     continue
-                existing_fingerprint = await _existing_import_fingerprint(
+                existing_fingerprints = await _existing_import_fingerprints(
                     db,
                     username=username,
                     kind="history",
                     record_id=record["record_id"],
                     format_version=format_version,
                 )
-                if existing_fingerprint == record["fingerprint"]:
+                if record["fingerprint"] in existing_fingerprints:
                     skipped += 1
                 else:
                     conflicts += 1
@@ -494,15 +543,16 @@ async def import_user_data(
                 cursor = await db.execute(
                     """
                     INSERT INTO play_attempts (
-                        played_at, username, client_name, track_id, title,
+                        played_at, played_at_epoch, username, client_name, track_id, title,
                         artist, artist_id, album, album_id, is_transcoding,
                         duration_sec, outcome, source_id, source_name,
                         duration_confidence, record_id, artists
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(record_id) WHERE record_id IS NOT NULL DO NOTHING
                     """,
                     (
                         record["played_at"],
+                        _played_at_epoch_for_import(record["played_at"]),
                         username,
                         record["client_name"],
                         record["track_id"],
@@ -524,14 +574,14 @@ async def import_user_data(
                 if cursor.rowcount:
                     attempts_inserted += 1
                     continue
-                existing_fingerprint = await _existing_import_fingerprint(
+                existing_fingerprints = await _existing_import_fingerprints(
                     db,
                     username=username,
                     kind="attempt",
                     record_id=record["record_id"],
                     format_version=format_version,
                 )
-                if existing_fingerprint == record["fingerprint"]:
+                if record["fingerprint"] in existing_fingerprints:
                     skipped += 1
                 else:
                     conflicts += 1

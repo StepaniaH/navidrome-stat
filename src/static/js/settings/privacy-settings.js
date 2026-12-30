@@ -1,4 +1,4 @@
-const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
+const IMPORT_MAX_BYTES = 32 * 1024 * 1024;
 
 /**
  * Own the privacy tab's retention and per-user data lifecycle.
