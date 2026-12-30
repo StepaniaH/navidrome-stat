@@ -4,7 +4,7 @@ All notable user-facing changes are documented in this file. The format follows 
 
 ## [Unreleased]
 
-## [0.10.0] - 2026-12-30
+## [0.10.0] - 2026-12-31
 
 ### Added
 
@@ -40,10 +40,11 @@ All notable user-facing changes are documented in this file. The format follows 
 - **Single-track repeat loop counting**: With OpenSubsonic `playbackReport`, playback wrapping back near track start during a repeat loop now finalizes the finished listen and begins a new session instead of merging consecutive repeats into a single play.
 - **OpenAPI 3.1 `/docs` parameter rendering**: Fixed nullable `anyOf` / `oneOf` parameter types displaying as `value` in `/docs`, and grouped Supporter and ListenBrainz routes under dedicated sections.
 - **Redundant initial dashboard fetch**: Removed a duplicate `/api/stats/dashboard` request on initial page load.
+- **Upgrade path and archive compatibility**: Container upgrades now auto-detect legacy `/app/.data/navidrome_stats.db` and `/app/navidrome_stats.db` mounts when `/data/navidrome_stats.db` is absent, preserve case-sensitive ListenBrainz username deduplication across upgrades, and support lossless `v1`–`v5` privacy archive imports up to `250,000` records.
 
 ### Security
 
-- **Expiring, revocable `v2` session cookies and CSRF guard**: Browser sessions now use expiring 30-day `v2` signed cookies tied to a revocable database `session_generation` counter (`POST /api/auth/sessions/revoke`) and enforce `Origin` / `Sec-Fetch-Site` validation on cookie-authenticated mutations.
+- **Expiring, revocable `v2` session cookies and CSRF guard**: Browser sessions now use expiring 30-day `v2` signed cookies tied to a revocable database `session_generation` counter (`POST /api/auth/sessions/revoke`), honor reverse-proxy `root_path` prefixes across authenticated routes, and enforce `Origin` / `Sec-Fetch-Site` validation on cookie-authenticated mutations.
 - **OpenSSL-backed Ed25519 verification**: Replaced the pure-Python Ed25519 verifier for offline Supporter Keys with `cryptography`'s OpenSSL-backed Ed25519 implementation.
 
 ## [0.9.6] - 2026-11-27
@@ -445,7 +446,8 @@ The retired tag pointed to the same source revision as `v0.5.0` and contained no
 
 - Initial tagged release of the polling statistics service with optional `STATS_API_TOKEN` authentication.
 
-[Unreleased]: https://github.com/StepaniaH/navidrome-stat/compare/v0.9.6...HEAD
+[Unreleased]: https://github.com/StepaniaH/navidrome-stat/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/StepaniaH/navidrome-stat/compare/v0.9.6...v0.10.0
 [0.9.6]: https://github.com/StepaniaH/navidrome-stat/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/StepaniaH/navidrome-stat/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/StepaniaH/navidrome-stat/compare/v0.9.3...v0.9.4
