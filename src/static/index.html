@@ -169,24 +169,37 @@
             </div>
         </section>
 
-        <!-- Summary cards -->
-        <section id="summarySection" data-history-analysis class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8" role="region" aria-label="Overview" data-i18n-attr="aria-label:dashboard.summary">
-            <div class="rounded-2xl bg-surface shadow-panel p-5 border border-line-soft">
-                <p class="text-xs font-medium text-fg-dim uppercase tracking-wider mb-1" data-i18n="dashboard.totalPlays">Total Plays</p>
-                <p id="statTotalPlays" class="stat-value text-3xl font-bold text-fg">—</p>
-                <p id="statTotalPlaysChange" class="text-xs text-fg-dim mt-1 stat-value"></p>
+        <!-- Summary ledger -->
+        <section id="summarySection" data-history-analysis class="editorial-ledger rounded-2xl bg-surface shadow-panel border border-line-soft mb-8" role="region" aria-label="Overview" data-i18n-attr="aria-label:dashboard.summary">
+            <div class="editorial-ledger-grid">
+                <div class="editorial-ledger-cell">
+                    <p class="editorial-ledger-label" data-i18n="dashboard.totalPlays">Total Plays</p>
+                    <p id="statTotalPlays" class="stat-value editorial-ledger-figure">—</p>
+                    <p id="statTotalPlaysChange" class="editorial-ledger-meta stat-value"></p>
+                </div>
+                <div class="editorial-ledger-cell">
+                    <p class="editorial-ledger-label" data-i18n="dashboard.listen">Listening Time</p>
+                    <p id="statListenTime" class="stat-value editorial-ledger-figure">—</p>
+                    <p id="statListenTimeChange" class="editorial-ledger-meta stat-value"></p>
+                </div>
+                <div class="editorial-ledger-cell">
+                    <p class="editorial-ledger-label" data-i18n="summary.catalogHeard">Catalog heard</p>
+                    <p id="statUniqueTracks" class="stat-value editorial-ledger-figure">—</p>
+                    <p id="statActiveDays" class="editorial-ledger-meta stat-value"></p>
+                </div>
+                <div class="editorial-ledger-cell">
+                    <div class="editorial-ledger-label-row">
+                        <p class="editorial-ledger-label" data-i18n="summary.listeningCharacter">Listening character</p>
+                        <span id="statCharacterTag" class="editorial-ledger-tag"></span>
+                    </div>
+                    <p id="statListeningCharacter" class="stat-value editorial-ledger-figure">—</p>
+                    <p id="statListeningCharacterMeta" class="editorial-ledger-meta stat-value"></p>
+                    <div id="statCharacterMeter" class="ledger-proportion-bar hidden" aria-hidden="true">
+                        <span id="statCharacterMeterFill" class="ledger-proportion-fill"></span>
+                    </div>
+                </div>
             </div>
-            <div class="rounded-2xl bg-surface shadow-panel p-5 border border-line-soft">
-                <p class="text-xs font-medium text-fg-dim uppercase tracking-wider mb-1" data-i18n="dashboard.listen">Listening Time</p>
-                <p id="statListenTime" class="stat-value text-3xl font-bold text-ok">—</p>
-                <p id="statListenTimeChange" class="text-xs text-fg-dim mt-1 stat-value"></p>
-            </div>
-            <div class="rounded-2xl bg-surface shadow-panel p-5 border border-line-soft">
-                <p class="text-xs font-medium text-fg-dim uppercase tracking-wider mb-1" data-i18n="dashboard.tracks">Unique Tracks</p>
-                <p id="statUniqueTracks" class="stat-value text-3xl font-bold text-brand">—</p>
-                <p id="statActiveDays" class="text-xs text-fg-dim mt-1 stat-value"></p>
-            </div>
-            <p id="summaryError" class="hidden sm:col-span-3 panel-inline-error" role="status"></p>
+            <p id="summaryError" class="hidden panel-inline-error px-5 pb-4" role="status"></p>
             <p id="summaryAria" class="visually-hidden"></p>
         </section>
 
@@ -254,16 +267,39 @@
             </div>
         </section>
 
-        <!-- Charts -->
-        <section data-history-analysis class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-8" role="region" aria-label="Charts" data-i18n-attr="aria-label:dashboard.charts">
-            <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
-                <h2 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.clients">Clients</h2>
-                <p class="text-xs text-fg-dim mb-4" data-i18n="subtitle.byPlays">By play count</p>
+        <!-- Clients & Signal Path (5 cols) + 24-Hour Device Handoff (7 cols) -->
+        <section data-history-analysis class="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-8" role="region" aria-label="Charts" data-i18n-attr="aria-label:dashboard.charts">
+            <div class="lg:col-span-5 rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft flex flex-col">
+                <h2 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.clientsSignalPath">Clients &amp; Signal Path</h2>
+                <p class="text-xs text-fg-dim mb-3" data-i18n="subtitle.clientsSignalPath">Direct play vs transcoded by client</p>
+
+                <!-- Compact Signal Path Strip -->
+                <div class="signal-path-subblock">
+                    <div class="flex items-baseline justify-between gap-2 mb-1">
+                        <span class="text-xs font-medium text-fg-muted" data-i18n="dashboard.transcoding">Transcoding</span>
+                        <span class="text-xs text-fg-dim" data-i18n="subtitle.transcoding">Direct Play vs Transcoded</span>
+                    </div>
+                    <div id="transcodingChartWrap" class="relative">
+                        <div id="transcodingChartSkeleton" class="chart-container-signal skeleton hidden" aria-hidden="true"></div>
+                        <div id="transcodingChart" class="chart-container-signal" role="img" aria-label="Transcoding ratio chart" data-i18n-attr="aria-label:aria.transcoding" aria-describedby="transcodingChartSummary"></div>
+                        <div id="transcodingChartEmpty" class="hidden absolute inset-0 flex items-center justify-center text-fg-dim text-xs">
+                            <span data-i18n="empty.transcoding">No transcoding data</span>
+                        </div>
+                        <div id="transcodingChartError" class="hidden absolute inset-0 flex items-center justify-center text-xs panel-error" role="status">
+                            <span data-i18n="error.section">This section could not be loaded.</span>
+                        </div>
+                        <p id="transcodingChartSummary" class="visually-hidden"></p>
+                    </div>
+                </div>
+
+                <div class="border-t border-line-soft my-3.5" aria-hidden="true"></div>
+
+                <!-- Client × Signal Path Breakdown -->
                 <div id="playerChartWrap" class="relative">
-                    <div id="playerChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                    <div id="playerChart" class="chart-container" role="img" aria-label="Client distribution pie chart" data-i18n-attr="aria-label:aria.clients" aria-describedby="playerChartSummary"></div>
+                    <div id="playerChartSkeleton" class="chart-container-clients skeleton hidden" aria-hidden="true"></div>
+                    <div id="playerChart" class="chart-container-clients" role="img" aria-label="Client distribution chart" data-i18n-attr="aria-label:aria.clients" aria-describedby="playerChartSummary"></div>
                     <div id="playerChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
-                        <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
+                        <svg class="w-8 h-8 mb-1.5 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
                         <span data-i18n="empty.clients">No client data</span>
                     </div>
                     <div id="playerChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
@@ -271,34 +307,15 @@
                     </div>
                     <p id="playerChartSummary" class="visually-hidden"></p>
                 </div>
-                <div id="playerChartLegend" class="mt-4 hidden text-xs" aria-live="polite"></div>
+                <div id="playerChartLegend" class="mt-3 hidden text-xs" aria-live="polite"></div>
             </div>
-            <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
-                <h2 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.transcoding">Transcoding</h2>
-                <p class="text-xs text-fg-dim mb-4" data-i18n="subtitle.transcoding">Direct Play vs Transcoded</p>
-                <div id="transcodingChartWrap" class="relative">
-                    <div id="transcodingChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                    <div id="transcodingChart" class="chart-container" role="img" aria-label="Transcoding ratio pie chart" data-i18n-attr="aria-label:aria.transcoding" aria-describedby="transcodingChartSummary"></div>
-                    <div id="transcodingChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
-                        <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"/></svg>
-                        <span data-i18n="empty.transcoding">No transcoding data</span>
-                    </div>
-                    <div id="transcodingChartError" class="hidden absolute inset-0 flex flex-col items-center justify-center text-sm panel-error" role="status">
-                        <span data-i18n="error.section">This section could not be loaded.</span>
-                    </div>
-                    <p id="transcodingChartSummary" class="visually-hidden"></p>
-                </div>
-            </div>
-        </section>
 
-        <!-- Hourly & Daily charts -->
-        <section data-history-analysis class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-8" role="region" aria-label="Hourly and daily trends" data-i18n-attr="aria-label:dashboard.hourlyDaily">
-            <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
-                <h2 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.hourly">Playback by Hour</h2>
-                <p class="text-xs text-fg-dim mb-4" data-i18n="subtitle.hourly">Play count by hour of day</p>
-                <div id="hourlyChartWrap" class="relative">
-                    <div id="hourlyChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                    <div id="hourlyChart" class="chart-container" role="img" aria-label="Playback by hour bar chart" data-i18n-attr="aria-label:aria.hourly" aria-describedby="hourlyChartSummary"></div>
+            <div class="lg:col-span-7 rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft flex flex-col">
+                <h2 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.deviceHandoff">24-Hour Device Handoff</h2>
+                <p id="hourlyChartSubtitle" class="text-xs text-fg-dim mb-4" data-i18n="subtitle.deviceHandoff">Listening handoff by client across the day</p>
+                <div id="hourlyChartWrap" class="relative flex-1">
+                    <div id="hourlyChartSkeleton" class="chart-container-handoff skeleton hidden" aria-hidden="true"></div>
+                    <div id="hourlyChart" class="chart-container-handoff" role="img" aria-label="24-hour listening distribution chart" data-i18n-attr="aria-label:aria.hourly" aria-describedby="hourlyChartSummary"></div>
                     <div id="hourlyChartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-fg-dim text-sm">
                         <svg class="w-10 h-10 mb-2 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                         <span data-i18n="empty.hourly">No hourly data</span>
@@ -309,7 +326,11 @@
                     <p id="hourlyChartSummary" class="visually-hidden"></p>
                 </div>
             </div>
-            <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+        </section>
+
+        <!-- Daily Trend (5 cols) + Weekday × Hour Circadian Matrix (7 cols) -->
+        <div data-history-analysis class="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-8">
+            <section class="lg:col-span-5 rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft" role="region" aria-label="Daily Trend" data-i18n-attr="aria-label:dashboard.daily">
                 <h2 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.daily">Daily Trend</h2>
                 <p id="dailyChartSubtitle" class="text-xs text-fg-dim mb-4">Last 30 days plays per day</p>
                 <div id="dailyChartWrap" class="relative">
@@ -324,12 +345,8 @@
                     </div>
                     <p id="dailyChartSummary" class="visually-hidden"></p>
                 </div>
-            </div>
-        </section>
-
-        <!-- Weekday x Hour heatmap -->
-        <section data-history-analysis class="mb-8" role="region" aria-label="Weekday × Hour" data-i18n-attr="aria-label:dashboard.heatmap">
-            <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+            </section>
+            <section class="lg:col-span-7 rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft" role="region" aria-label="Weekday × Hour" data-i18n-attr="aria-label:dashboard.heatmap">
                 <h2 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="dashboard.heatmap">Weekday × Hour</h2>
                 <p class="text-xs text-fg-dim mb-4" data-i18n="subtitle.heatmap">Listening activity by weekday and hour</p>
                 <div id="weekdayHourChartWrap" class="relative">
@@ -344,10 +361,10 @@
                     </div>
                     <p id="weekdayHourChartSummary" class="visually-hidden"></p>
                 </div>
-            </div>
-        </section>
+            </section>
+        </div>
 
-        <!-- Cross-dimensional relationships -->
+        <!-- Cross-dimensional relationships: 2x2 Observatory -->
         <section id="dataRelationsSection" data-history-analysis class="mb-8" role="region"
             aria-label="Cross analysis" data-i18n-attr="aria-label:relations.title">
             <div class="flex flex-col xl:flex-row xl:items-end xl:justify-between gap-3 mb-4">
@@ -377,27 +394,61 @@
                 </div>
             </div>
 
-            <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft mb-5">
-                <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="relations.trend">Over time</h3>
-                <p id="relationTrendSubtitle" class="text-xs text-fg-dim mb-4"></p>
-                <div id="relationTrendChartWrap" class="relative">
-                    <div id="relationTrendChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
-                    <div id="relationTrendChart" class="chart-container" role="img" aria-label="Grouped time trend"
-                        data-i18n-attr="aria-label:relations.ariaTrend" aria-describedby="relationTrendChartSummary"></div>
-                    <div id="relationTrendChartEmpty" class="hidden absolute inset-0 flex items-center justify-center text-fg-dim text-sm">
-                        <span id="relationTrendEmptyText" data-i18n="relations.emptyTrend">No trend data in this range</span>
-                    </div>
-                    <div id="relationTrendChartError" class="hidden absolute inset-0 flex items-center justify-center text-sm panel-error" role="status">
-                        <span data-i18n="error.section">This section could not be loaded.</span>
-                    </div>
-                    <p id="relationTrendChartSummary" class="visually-hidden"></p>
-                </div>
-            </div>
-
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                <!-- Card 1: Taste Footprint Quadrant Scatter -->
                 <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
-                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="relations.daypart">Across the day</h3>
-                    <p id="relationMatrixSubtitle" class="text-xs text-fg-dim mb-4"></p>
+                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="relations.scatter">Taste footprint</h3>
+                    <p id="relationScatterSubtitle" class="text-xs text-fg-dim mb-4"></p>
+                    <div id="relationScatterChartWrap" class="relative">
+                        <div id="relationScatterChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
+                        <div id="relationScatterChart" class="chart-container" role="img" aria-label="Catalog breadth vs listening depth quadrant scatter chart"
+                            data-i18n-attr="aria-label:relations.ariaScatter" aria-describedby="relationScatterChartSummary"></div>
+                        <div id="relationScatterChartEmpty" class="hidden absolute inset-0 flex items-center justify-center text-fg-dim text-sm px-4 text-center">
+                            <span id="relationScatterEmptyText" data-i18n="relations.emptyScatter">No breadth-depth scatter data in this range</span>
+                        </div>
+                        <div id="relationScatterChartError" class="hidden absolute inset-0 flex items-center justify-center text-sm panel-error" role="status">
+                            <span data-i18n="error.section">This section could not be loaded.</span>
+                        </div>
+                        <p id="relationScatterChartSummary" class="visually-hidden"></p>
+                    </div>
+                </div>
+
+                <!-- Card 2: Listening Stream Over Time -->
+                <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="relations.streamTitle">Listening stream</h3>
+                    <p id="relationTrendSubtitle" class="text-xs text-fg-dim mb-4"></p>
+                    <div id="relationTrendChartWrap" class="relative">
+                        <div id="relationTrendChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
+                        <div id="relationTrendChart" class="chart-container" role="img" aria-label="Grouped time trend"
+                            data-i18n-attr="aria-label:relations.ariaTrend" aria-describedby="relationTrendChartSummary"></div>
+                        <div id="relationTrendChartEmpty" class="hidden absolute inset-0 flex items-center justify-center text-fg-dim text-sm">
+                            <span id="relationTrendEmptyText" data-i18n="relations.emptyTrend">No trend data in this range</span>
+                        </div>
+                        <div id="relationTrendChartError" class="hidden absolute inset-0 flex items-center justify-center text-sm panel-error" role="status">
+                            <span data-i18n="error.section">This section could not be loaded.</span>
+                        </div>
+                        <p id="relationTrendChartSummary" class="visually-hidden"></p>
+                    </div>
+                </div>
+
+                <!-- Card 3: Cross-Pivot Matrix (Daypart / Client) -->
+                <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
+                    <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
+                        <div class="min-w-0">
+                            <h3 class="text-sm font-semibold text-fg-muted mb-0.5" data-i18n="relations.daypart">Across the day</h3>
+                            <p id="relationMatrixSubtitle" class="text-xs text-fg-dim"></p>
+                        </div>
+                        <div id="relationMatrixPivot" role="group" aria-label="Cross-pivot axis"
+                            data-i18n-attr="aria-label:relations.matrixPivotLabel"
+                            class="inline-flex max-w-full flex-wrap rounded-lg bg-field border border-line-soft p-0.5 text-xs shrink-0">
+                            <button type="button" data-matrix-pivot="daypart" aria-pressed="true"
+                                data-i18n="relations.pivotDaypart"
+                                class="relations-pivot-btn px-2 py-1 rounded-md bg-brand text-on-brand transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">× Time of day</button>
+                            <button type="button" data-matrix-pivot="client" aria-pressed="false"
+                                data-i18n="relations.pivotClient"
+                                class="relations-pivot-btn px-2 py-1 rounded-md text-fg-muted hover:text-fg transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--focus)]">× Client</button>
+                        </div>
+                    </div>
                     <div id="relationMatrixChartWrap" class="relative">
                         <div id="relationMatrixChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
                         <div id="relationMatrixChart" class="chart-container" role="img" aria-label="Dimension by daypart heatmap"
@@ -411,8 +462,10 @@
                         <p id="relationMatrixChartSummary" class="visually-hidden"></p>
                     </div>
                 </div>
+
+                <!-- Card 4: Period Trajectory Dumbbell -->
                 <div class="rounded-2xl bg-surface shadow-panel p-5 sm:p-6 border border-line-soft">
-                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="relations.comparison">Current vs previous period</h3>
+                    <h3 class="text-sm font-semibold text-fg-muted mb-1" data-i18n="relations.trajectory">Period trajectory</h3>
                     <p id="relationComparisonSubtitle" class="text-xs text-fg-dim mb-4"></p>
                     <div id="relationComparisonChartWrap" class="relative">
                         <div id="relationComparisonChartSkeleton" class="chart-container skeleton hidden" aria-hidden="true"></div>
@@ -503,7 +556,7 @@
                         <col class="history-col-count">
                     </colgroup>
                     <thead>
-                        <tr class="text-left text-xs font-medium text-fg-dim uppercase tracking-wider bg-field">
+                        <tr class="text-left text-xs font-medium text-fg-dim border-b border-line-soft">
                             <th scope="col" class="history-cell-user" data-i18n="history.user">User</th>
                             <th scope="col" class="history-cell-title" data-i18n="history.track">Track</th>
                             <th scope="col" class="history-cell-artist" data-i18n="history.artist">Artist</th>

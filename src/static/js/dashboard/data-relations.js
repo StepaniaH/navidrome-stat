@@ -3,9 +3,24 @@ import { buildStatsQuery, escapeHtml } from '../format.js';
 
 const DIMENSIONS = Object.freeze(['artist', 'album', 'client']);
 const DAYPARTS = Object.freeze(['night', 'morning', 'afternoon', 'evening']);
+const MATRIX_PIVOTS = Object.freeze(['daypart', 'client']);
 const OTHER_KEY = '__other__';
 
-/** Render the lazy, chart-led cross-dimensional analysis section. */
+function computeMedian(values) {
+    if (!values.length) return 0;
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 1
+        ? sorted[mid]
+        : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function truncateShort(value, maxLen = 16) {
+    const str = String(value || '');
+    return str.length > maxLen ? `${str.slice(0, maxLen - 1)}…` : str;
+}
+
+/** Render the lazy, chart-led 2x2 cross-dimensional observatory. */
 export function createDataRelations({
     apiFetch,
     isAbortError,
@@ -22,6 +37,11 @@ export function createDataRelations({
     setPanelState,
     setPanelSummary,
 }) {
+    const scatterChart = echarts.init(
+        document.getElementById('relationScatterChart'),
+        null,
+        { renderer: 'canvas' },
+    );
     const trendChart = echarts.init(
         document.getElementById('relationTrendChart'),
         null,
@@ -37,11 +57,12 @@ export function createDataRelations({
         null,
         { renderer: 'canvas' },
     );
-    const charts = [trendChart, matrixChart, comparisonChart];
+    const charts = [scatterChart, trendChart, matrixChart, comparisonChart];
     let chartTheme = createThemeTokens();
     let controller = null;
     let generation = 0;
     let lastPayload = null;
+    let matrixPivot = 'daypart';
 
     function metricValue(item, metric) {
         const field = metric === 'listen_time'
@@ -130,11 +151,10 @@ export function createDataRelations({
         }
     }
 
+    scatterChart.on('click', (params) => openEntity(params.data?.relation, scatterChart));
     trendChart.on('click', (params) => openEntity(params.data?.relation, trendChart));
     matrixChart.on('click', (params) => openEntity(params.data?.relation, matrixChart));
-    comparisonChart.on('click', (params) => (
-        openEntity(params.data?.relation, comparisonChart)
-    ));
+    comparisonChart.on('click', (params) => openEntity(params.data?.relation, comparisonChart));
 
     function updateControls() {
         const selected = getDimension();
@@ -144,6 +164,31 @@ export function createDataRelations({
             button.classList.toggle('bg-brand', active);
             button.classList.toggle('text-on-brand', active);
             button.classList.toggle('text-fg-muted', !active);
+        });
+        const isPipeline = selected === 'client' || lastPayload?.client_matrix?.mode === 'pipeline';
+        document.querySelectorAll('.relations-pivot-btn').forEach((button) => {
+            const pivot = button.dataset.matrixPivot;
+            const active = pivot === matrixPivot;
+            button.setAttribute('aria-pressed', active ? 'true' : 'false');
+            button.classList.toggle('bg-brand', active);
+            button.classList.toggle('text-on-brand', active);
+            button.classList.toggle('text-fg-muted', !active);
+            if (pivot === 'client') {
+                button.textContent = t(isPipeline ? 'relations.pivotPipeline' : 'relations.pivotClient');
+            } else {
+                button.textContent = t('relations.pivotDaypart');
+            }
+        });
+    }
+
+    function updateMatrixSubtitle(payload = lastPayload) {
+        const metric = payload?.metric || getScope().metric;
+        const isPipeline = getDimension() === 'client' || payload?.client_matrix?.mode === 'pipeline';
+        const key = matrixPivot === 'client'
+            ? (isPipeline ? 'relations.pipelineMatrixSubtitle' : 'relations.clientMatrixSubtitle')
+            : 'relations.daypartSubtitle';
+        document.getElementById('relationMatrixSubtitle').textContent = t(key, {
+            metric: metricLabel(metric),
         });
     }
 
@@ -164,16 +209,17 @@ export function createDataRelations({
         document.getElementById('relationsScope').textContent = scopeParts.join(' · ');
 
         const grain = payload?.grain || 'day';
+        document.getElementById('relationScatterSubtitle').textContent = t(
+            'relations.scatterSubtitle',
+            { metric: metricLabel(metric) },
+        );
         document.getElementById('relationTrendSubtitle').textContent = t(
             'relations.trendSubtitle',
             { grain: t(`relations.grain.${grain}`), metric: metricLabel(metric) },
         );
-        document.getElementById('relationMatrixSubtitle').textContent = t(
-            'relations.daypartSubtitle',
-            { metric: metricLabel(metric) },
-        );
+        updateMatrixSubtitle(payload);
         document.getElementById('relationComparisonSubtitle').textContent = t(
-            'relations.comparisonSubtitle',
+            'relations.trajectorySubtitle',
             { metric: metricLabel(metric) },
         );
         updateControls();
@@ -199,6 +245,230 @@ export function createDataRelations({
         }
     }
 
+    function daypartColor(daypart) {
+        if (daypart === 'evening') return chartTheme.palette[0];
+        if (daypart === 'night') return chartTheme.palette[1];
+        if (daypart === 'afternoon') return chartTheme.palette[2];
+        if (daypart === 'morning') return chartTheme.palette[3];
+        return chartTheme.palette[0];
+    }
+
+    function renderScatter(payload) {
+        const rows = Array.isArray(payload.scatter) ? payload.scatter : [];
+        const validRows = rows.filter((row) => metricValue(row, payload.metric) > 0);
+        if (!validRows.length) {
+            scatterChart.clear();
+            document.getElementById('relationScatterEmptyText').textContent = t(
+                payload.metric === 'listen_time'
+                    ? 'relations.emptyListening'
+                    : 'relations.emptyScatter',
+            );
+            setPanelState('relationScatter', 'empty');
+            return;
+        }
+        setPanelState('relationScatter', 'ready');
+        const labels = displayLabels(validRows);
+        const xs = validRows.map((row) => Number(row.unique_tracks) || 0);
+        const ys = validRows.map((row) => metricValue(row, payload.metric));
+        const medianX = computeMedian(xs);
+        const medianY = computeMedian(ys);
+        const maxX = Math.max(1, ...xs);
+        const maxY = Math.max(1, ...ys);
+
+        // Select top ~8 notable points for non-overlapping labels (highest Y, highest X, highest replay)
+        const notableKeys = new Set(
+            [...validRows]
+                .sort((a, b) => metricValue(b, payload.metric) - metricValue(a, payload.metric))
+                .slice(0, 6)
+                .map((r) => r.key),
+        );
+        [...validRows]
+            .sort((a, b) => (Number(b.replay_intensity) || 0) - (Number(a.replay_intensity) || 0))
+            .slice(0, 2)
+            .forEach((r) => notableKeys.add(r.key));
+
+        const scatterPointsMeta = validRows.map((row) => ({
+            row,
+            x: Number(row.unique_tracks) || 0,
+            y: metricValue(row, payload.metric),
+        }));
+
+        const scatterData = scatterPointsMeta.map(({ row, x, y }) => {
+            const replay = Number(row.replay_intensity) || (x > 0 ? (Number(row.play_count) || 0) / x : 1);
+            const size = Math.max(11, Math.min(30, 8 + Math.sqrt(Math.max(0.5, replay)) * 4.5));
+            const color = daypartColor(row.dominant_daypart);
+            const displayName = labels.get(row.key) || entityLabel(row);
+            const quadrantKey = x >= medianX
+                ? (y >= medianY ? 'relations.quadrant.anchors' : 'relations.quadrant.explorers')
+                : (y >= medianY ? 'relations.quadrant.obsessions' : 'relations.quadrant.passing');
+
+            // Choose non-colliding label placement when another bubble sits nearby to the upper-right.
+            const hasUpperRightNeighbor = scatterPointsMeta.some((other) => {
+                if (other.row.key === row.key) return false;
+                const dx = (other.x - x) / maxX;
+                const dy = (other.y - y) / maxY;
+                return dx >= -0.02 && dx <= 0.22 && dy >= -0.04 && dy <= 0.2;
+            });
+            const nearRightEdge = x / maxX > 0.84;
+            let labelPosition = 'top';
+            let labelAlign;
+            if (hasUpperRightNeighbor) {
+                labelPosition = x / maxX > 0.25 ? 'left' : 'bottom';
+            } else if (nearRightEdge) {
+                labelPosition = 'top';
+                labelAlign = 'right';
+            }
+
+            return {
+                name: displayName,
+                value: [x, y, replay],
+                symbolSize: size,
+                relation: row,
+                quadrantKey,
+                cursor: canOpenEntity(row) ? 'pointer' : 'default',
+                itemStyle: {
+                    color: colorWithAlpha(color, 0.72),
+                    borderColor: color,
+                    borderWidth: 1.5,
+                },
+                label: {
+                    show: notableKeys.has(row.key),
+                    position: labelPosition,
+                    ...(labelAlign ? { align: labelAlign } : {}),
+                    distance: 7,
+                    formatter: () => truncateShort(displayName, 16),
+                    color: chartTheme.axisText,
+                    fontSize: 10.5,
+                },
+            };
+        });
+
+        const showCrosshairs = validRows.length >= 2 && (Math.max(...xs) > Math.min(...xs) || Math.max(...ys) > Math.min(...ys));
+        const markLine = showCrosshairs
+            ? {
+                silent: true,
+                symbol: 'none',
+                lineStyle: {
+                    type: 'dashed',
+                    width: 1,
+                    color: colorWithAlpha(chartTheme.axisLine, 0.55),
+                },
+                label: { show: false },
+                data: [
+                    { xAxis: medianX },
+                    { yAxis: medianY },
+                ],
+            }
+            : undefined;
+
+        // Place all four quadrant captions in dedicated top/bottom margin rails outside the plot grid
+        // so data bubbles never sit behind or collide with quadrant text.
+        const cornerStyle = {
+            fill: colorWithAlpha(chartTheme.axisText, 0.72),
+            font: '500 10px ui-sans-serif, system-ui, sans-serif',
+        };
+        const cornerLabels = showCrosshairs
+            ? [
+                {
+                    type: 'text',
+                    left: 50,
+                    top: 4,
+                    silent: true,
+                    z: 10,
+                    style: { ...cornerStyle, text: `↖ ${t('relations.quadrant.obsessions')}` },
+                },
+                {
+                    type: 'text',
+                    right: 20,
+                    top: 4,
+                    silent: true,
+                    z: 10,
+                    style: { ...cornerStyle, text: `${t('relations.quadrant.anchors')} ↗`, textAlign: 'right' },
+                },
+                {
+                    type: 'text',
+                    left: 50,
+                    bottom: 2,
+                    silent: true,
+                    z: 10,
+                    style: { ...cornerStyle, text: `↙ ${t('relations.quadrant.passing')}` },
+                },
+                {
+                    type: 'text',
+                    right: 20,
+                    bottom: 2,
+                    silent: true,
+                    z: 10,
+                    style: { ...cornerStyle, text: `${t('relations.quadrant.explorers')} ↘`, textAlign: 'right' },
+                },
+            ]
+            : [];
+
+        scatterChart.setOption({
+            ...chartTheme.base,
+            animationDurationUpdate: 350,
+            grid: { left: 50, right: 20, top: 28, bottom: 54 },
+            graphic: cornerLabels,
+            tooltip: {
+                ...chartTheme.base.tooltip,
+                trigger: 'item',
+                formatter: (params) => {
+                    const data = params.data || {};
+                    const row = data.relation || {};
+                    const tracks = Number(row.unique_tracks) || 0;
+                    const replay = Number(row.replay_intensity) || 0;
+                    const daypartText = row.dominant_daypart
+                        ? t(`relations.daypart.${row.dominant_daypart}`)
+                        : '';
+                    return `<strong>${escapeHtml(data.name || '')}</strong><br/>`
+                        + `<span style="opacity:0.78">${escapeHtml(t(data.quadrantKey || 'relations.quadrant.anchors'))}</span><br/>`
+                        + `${formatBoth(row.play_count, row.total_listen_sec)}<br/>`
+                        + `${t('relations.scatterTracks')}: ${formatNumber(tracks)} · ${t('relations.scatterReplay', { ratio: replay.toFixed(1) })}`
+                        + (daypartText ? `<br/>${t('relations.daypart')}: ${escapeHtml(daypartText)}` : '');
+                },
+            },
+            xAxis: {
+                type: 'value',
+                min: 0,
+                boundaryGap: [0, 0.14],
+                name: t('relations.scatterTracks'),
+                nameLocation: 'middle',
+                nameGap: 20,
+                nameTextStyle: { color: chartTheme.axisText, fontSize: 10.5 },
+                splitLine: { lineStyle: { color: chartTheme.gridLine } },
+                axisLine: { lineStyle: { color: chartTheme.axisLine } },
+                axisLabel: { color: chartTheme.axisText, fontSize: 10.5 },
+            },
+            yAxis: {
+                type: 'value',
+                min: 0,
+                boundaryGap: [0, 0.22],
+                splitLine: { lineStyle: { color: chartTheme.gridLine } },
+                axisLabel: {
+                    color: chartTheme.axisText,
+                    fontSize: 10.5,
+                    formatter: payload.metric === 'listen_time'
+                        ? axisDuration
+                        : (value) => formatNumber(value),
+                },
+            },
+            series: [{
+                name: t('relations.scatter'),
+                type: 'scatter',
+                labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
+                emphasis: {
+                    scale: 1.25,
+                    focus: 'self',
+                },
+                markLine,
+                data: scatterData,
+            }],
+        }, true);
+        setPanelSummary('relationScatter', t('relations.ariaScatterSummary', {
+            count: formatNumber(validRows.length),
+        }));
+    }
+
     function renderTrend(payload) {
         const rows = Array.isArray(payload.trend) ? payload.trend : [];
         const hasValues = selectedHasValues(rows, payload.metric);
@@ -215,21 +485,57 @@ export function createDataRelations({
         setPanelState('relationTrend', 'ready');
         const labels = displayLabels(rows);
         const buckets = rows[0]?.points?.map((point) => point.bucket) || [];
-        const colors = rows.map((row, index) => (
-            row.key === OTHER_KEY
-                ? colorWithAlpha(chartTheme.axisText, 0.72)
-                : chartTheme.palette[index % chartTheme.palette.length]
-        ));
+
+        // Stack "Other" first at the quiet baseline so top 5 float cleanly above.
+        const orderedRows = [
+            ...rows.filter((r) => r.key === OTHER_KEY),
+            ...rows.filter((r) => r.key !== OTHER_KEY),
+        ];
+        let paletteIdx = 0;
+        const series = orderedRows.map((row) => {
+            const isOther = row.key === OTHER_KEY;
+            const color = isOther
+                ? colorWithAlpha(chartTheme.axisText, 0.56)
+                : chartTheme.palette[paletteIdx++ % chartTheme.palette.length];
+            return {
+                name: labels.get(row.key),
+                type: 'line',
+                stack: 'relations_stream',
+                smooth: 0.36,
+                showSymbol: false,
+                symbol: 'circle',
+                symbolSize: 6,
+                emphasis: { focus: 'series' },
+                itemStyle: { color },
+                lineStyle: {
+                    width: isOther ? 1.2 : 1.65,
+                    color,
+                },
+                areaStyle: {
+                    color,
+                    opacity: isOther ? 0.14 : 0.28,
+                },
+                data: row.points.map((point) => ({
+                    value: metricValue(point, payload.metric),
+                    playCount: Number(point.play_count) || 0,
+                    listenSec: Number(point.total_listen_sec) || 0,
+                    relation: row,
+                    cursor: canOpenEntity(row) ? 'pointer' : 'default',
+                })),
+            };
+        });
+
         trendChart.setOption({
             ...chartTheme.base,
             animationDurationUpdate: 350,
-            color: colors,
-            grid: { left: 52, right: 20, top: 48, bottom: 42 },
+            grid: { left: 48, right: 16, top: 42, bottom: 32 },
             legend: {
                 type: 'scroll',
                 top: 0,
                 left: 0,
                 right: 0,
+                itemWidth: 12,
+                itemHeight: 8,
                 textStyle: { color: chartTheme.axisText, fontSize: 11 },
                 pageTextStyle: { color: chartTheme.axisText },
             },
@@ -238,9 +544,10 @@ export function createDataRelations({
                 trigger: 'axis',
                 formatter: (params) => {
                     if (!params.length) return '';
-                    const lines = [escapeHtml(String(params[0].axisValue || ''))];
-                    params.forEach((point) => {
+                    const lines = [`<strong>${escapeHtml(String(params[0].axisValue || ''))}</strong>`];
+                    [...params].reverse().forEach((point) => {
                         const data = point.data || {};
+                        if (Number(point.value) <= 0 && params.length > 3) return;
                         lines.push(
                             `${point.marker}${escapeHtml(point.seriesName)}<br/>`
                             + `${formatBoth(data.playCount, data.listenSec)}`,
@@ -257,7 +564,7 @@ export function createDataRelations({
                 axisTick: { show: false },
                 axisLabel: {
                     color: chartTheme.axisText,
-                    fontSize: 11,
+                    fontSize: 10.5,
                     hideOverlap: true,
                     formatter: (value) => bucketAxisLabel(value, payload.grain),
                 },
@@ -268,31 +575,13 @@ export function createDataRelations({
                 splitLine: { lineStyle: { color: chartTheme.gridLine } },
                 axisLabel: {
                     color: chartTheme.axisText,
-                    fontSize: 11,
+                    fontSize: 10.5,
                     formatter: payload.metric === 'listen_time'
                         ? axisDuration
                         : (value) => formatNumber(value),
                 },
             },
-            series: rows.map((row) => ({
-                name: labels.get(row.key),
-                type: 'line',
-                smooth: false,
-                showSymbol: false,
-                symbolSize: 7,
-                emphasis: { focus: 'series' },
-                lineStyle: {
-                    width: row.key === OTHER_KEY ? 1.5 : 2,
-                    type: row.key === OTHER_KEY ? 'dashed' : 'solid',
-                },
-                data: row.points.map((point) => ({
-                    value: metricValue(point, payload.metric),
-                    playCount: Number(point.play_count) || 0,
-                    listenSec: Number(point.total_listen_sec) || 0,
-                    relation: row,
-                    cursor: canOpenEntity(row) ? 'pointer' : 'default',
-                })),
-            })),
+            series,
         }, true);
         setPanelSummary('relationTrend', t('relations.ariaTrendSummary', {
             series: formatNumber(rows.length),
@@ -301,6 +590,11 @@ export function createDataRelations({
     }
 
     function renderMatrix(payload) {
+        updateMatrixSubtitle(payload);
+        if (matrixPivot === 'client') {
+            renderClientMatrix(payload);
+            return;
+        }
         const rows = Array.isArray(payload.matrix) ? payload.matrix : [];
         const hasValues = selectedHasValues(rows, payload.metric);
         if (!hasValues) {
@@ -332,14 +626,14 @@ export function createDataRelations({
         matrixChart.setOption({
             ...chartTheme.base,
             animationDurationUpdate: 350,
-            grid: { left: 104, right: 16, top: 14, bottom: 72 },
+            grid: { left: 104, right: 16, top: 10, bottom: 64 },
             tooltip: {
                 ...chartTheme.base.tooltip,
                 formatter: (params) => {
                     const data = params.data || {};
                     const row = data.relation || {};
                     const daypart = DAYPARTS[Number(params.value?.[0])] || '';
-                    return `${escapeHtml(labels.get(row.key) || '')}<br/>`
+                    return `<strong>${escapeHtml(labels.get(row.key) || '')}</strong><br/>`
                         + `${escapeHtml(t(`relations.daypart.${daypart}`))}<br/>`
                         + formatBoth(data.playCount, data.listenSec);
                 },
@@ -370,22 +664,128 @@ export function createDataRelations({
                 calculable: false,
                 orient: 'horizontal',
                 left: 'center',
-                bottom: 6,
-                itemWidth: 12,
-                textStyle: { color: chartTheme.axisText, fontSize: 11 },
+                bottom: 4,
+                itemWidth: 10,
+                itemHeight: 84,
+                textStyle: { color: chartTheme.axisText, fontSize: 10.5 },
                 inRange: { color: chartTheme.heatmap },
             },
             series: [{
                 name: metricLabel(payload.metric),
                 type: 'heatmap',
                 data: values,
-                itemStyle: { borderRadius: 3, borderWidth: 2, borderColor: 'transparent' },
+                itemStyle: { borderRadius: 4, borderWidth: 2, borderColor: 'transparent' },
                 emphasis: { itemStyle: { shadowBlur: 10, shadowColor: chartTheme.shadow } },
             }],
             media: [{
                 query: { maxWidth: 440 },
                 option: {
-                    grid: { left: 72, right: 12, top: 14, bottom: 72 },
+                    grid: { left: 72, right: 12, top: 10, bottom: 64 },
+                    yAxis: { axisLabel: { width: 62 } },
+                },
+            }],
+        }, true);
+        setPanelSummary('relationMatrix', t('relations.ariaDaypartSummary', {
+            rows: formatNumber(rows.length),
+            cells: formatNumber(values.length),
+        }));
+    }
+
+    function renderClientMatrix(payload) {
+        const cm = payload.client_matrix || {};
+        const clients = Array.isArray(cm.clients) ? cm.clients : [];
+        const rows = Array.isArray(cm.rows) ? cm.rows : [];
+        const hasValues = clients.length > 0 && selectedHasValues(rows, payload.metric);
+        if (!hasValues) {
+            matrixChart.clear();
+            document.getElementById('relationMatrixEmptyText').textContent = t(
+                payload.metric === 'listen_time'
+                    ? 'relations.emptyListening'
+                    : 'relations.emptyClientMatrix',
+            );
+            setPanelState('relationMatrix', 'empty');
+            return;
+        }
+        setPanelState('relationMatrix', 'ready');
+        const labels = displayLabels(rows);
+        const values = [];
+        rows.forEach((row, rowIndex) => {
+            clients.forEach((clientName, colIndex) => {
+                const point = (row.points || []).find((p) => p.client_name === clientName) || {};
+                values.push({
+                    value: [colIndex, rowIndex, metricValue(point, payload.metric)],
+                    playCount: Number(point.play_count) || 0,
+                    listenSec: Number(point.total_listen_sec) || 0,
+                    clientName,
+                    relation: row,
+                    cursor: canOpenEntity(row) ? 'pointer' : 'default',
+                });
+            });
+        });
+        const maximum = Math.max(1, ...values.map((item) => Number(item.value[2]) || 0));
+        matrixChart.setOption({
+            ...chartTheme.base,
+            animationDurationUpdate: 350,
+            grid: { left: 104, right: 16, top: 10, bottom: 66 },
+            tooltip: {
+                ...chartTheme.base.tooltip,
+                formatter: (params) => {
+                    const data = params.data || {};
+                    const row = data.relation || {};
+                    return `<strong>${escapeHtml(labels.get(row.key) || '')}</strong><br/>`
+                        + `${escapeHtml(data.clientName || '')}<br/>`
+                        + formatBoth(data.playCount, data.listenSec);
+                },
+            },
+            xAxis: {
+                type: 'category',
+                data: clients,
+                axisLine: { lineStyle: { color: chartTheme.axisLine } },
+                axisTick: { show: false },
+                axisLabel: {
+                    color: chartTheme.axisText,
+                    fontSize: 10.5,
+                    width: 72,
+                    overflow: 'truncate',
+                    interval: 0,
+                },
+            },
+            yAxis: {
+                type: 'category',
+                inverse: true,
+                data: rows.map((row) => labels.get(row.key)),
+                axisLine: { lineStyle: { color: chartTheme.axisLine } },
+                axisTick: { show: false },
+                axisLabel: {
+                    color: chartTheme.axisText,
+                    fontSize: 11,
+                    width: 88,
+                    overflow: 'truncate',
+                },
+            },
+            visualMap: {
+                min: 0,
+                max: maximum,
+                calculable: false,
+                orient: 'horizontal',
+                left: 'center',
+                bottom: 4,
+                itemWidth: 10,
+                itemHeight: 84,
+                textStyle: { color: chartTheme.axisText, fontSize: 10.5 },
+                inRange: { color: chartTheme.heatmap },
+            },
+            series: [{
+                name: metricLabel(payload.metric),
+                type: 'heatmap',
+                data: values,
+                itemStyle: { borderRadius: 4, borderWidth: 2, borderColor: 'transparent' },
+                emphasis: { itemStyle: { shadowBlur: 10, shadowColor: chartTheme.shadow } },
+            }],
+            media: [{
+                query: { maxWidth: 440 },
+                option: {
+                    grid: { left: 72, right: 12, top: 10, bottom: 66 },
                     yAxis: { axisLabel: { width: 62 } },
                 },
             }],
@@ -401,6 +801,14 @@ export function createDataRelations({
         return rows.some((row) => (
             Number(row[`current_${prefix}`]) > 0 || Number(row[`previous_${prefix}`]) > 0
         ));
+    }
+
+    function formatDeltaBadge(current, previous) {
+        if (previous <= 0 && current > 0) return t('relations.deltaNew');
+        if (previous <= 0) return '0%';
+        const pct = ((current - previous) / previous) * 100;
+        if (Math.abs(pct) < 0.5) return '0%';
+        return `${pct > 0 ? '+' : '−'}${Math.round(Math.abs(pct))}%`;
     }
 
     function renderComparison(payload) {
@@ -422,28 +830,58 @@ export function createDataRelations({
         const previousField = payload.metric === 'listen_time'
             ? 'previous_total_listen_sec'
             : 'previous_play_count';
-        const seriesData = (field) => rows.map((row) => ({
-            value: Number(row[field]) || 0,
+
+        const maxVal = Math.max(
+            1,
+            ...rows.map((r) => Math.max(Number(r[currentField]) || 0, Number(r[previousField]) || 0)),
+        );
+
+        const stemData = rows.map((row, idx) => {
+            const prev = Number(row[previousField]) || 0;
+            const curr = Number(row[currentField]) || 0;
+            return {
+                value: [prev, curr, idx],
+                deltaText: formatDeltaBadge(curr, prev),
+                growing: curr >= prev,
+                relation: row,
+                cursor: canOpenEntity(row) ? 'pointer' : 'default',
+            };
+        });
+
+        const prevPoints = rows.map((row, idx) => ({
+            value: [Number(row[previousField]) || 0, idx],
             relation: row,
             cursor: canOpenEntity(row) ? 'pointer' : 'default',
         }));
+
+        const currPoints = rows.map((row, idx) => ({
+            value: [Number(row[currentField]) || 0, idx],
+            relation: row,
+            cursor: canOpenEntity(row) ? 'pointer' : 'default',
+        }));
+
         comparisonChart.setOption({
             ...chartTheme.base,
             animationDurationUpdate: 350,
-            color: [chartTheme.palette[0], colorWithAlpha(chartTheme.palette[1], 0.68)],
-            grid: { left: 112, right: 18, top: 42, bottom: 32 },
+            grid: { left: 108, right: 56, top: 38, bottom: 28 },
             legend: {
                 top: 0,
+                data: [t('relations.previous'), t('relations.current')],
                 textStyle: { color: chartTheme.axisText, fontSize: 11 },
             },
             tooltip: {
                 ...chartTheme.base.tooltip,
                 trigger: 'axis',
-                axisPointer: { type: 'shadow' },
+                axisPointer: { type: 'line', axis: 'y' },
                 formatter: (params) => {
-                    if (!params.length) return '';
-                    const row = params[0].data?.relation || {};
-                    return `${escapeHtml(labels.get(row.key) || '')}<br/>`
+                    const list = Array.isArray(params) ? params : [params];
+                    const row = list.find((p) => p.data?.relation)?.data?.relation;
+                    if (!row) return '';
+                    const delta = formatDeltaBadge(
+                        Number(row[currentField]) || 0,
+                        Number(row[previousField]) || 0,
+                    );
+                    return `<strong>${escapeHtml(labels.get(row.key) || '')}</strong> (${escapeHtml(delta)})<br/>`
                         + `${t('relations.current')}: ${formatBoth(row.current_play_count, row.current_total_listen_sec)}<br/>`
                         + `${t('relations.previous')}: ${formatBoth(row.previous_play_count, row.previous_total_listen_sec)}`;
                 },
@@ -451,10 +889,11 @@ export function createDataRelations({
             xAxis: {
                 type: 'value',
                 min: 0,
+                boundaryGap: [0, 0.14],
                 splitLine: { lineStyle: { color: chartTheme.gridLine } },
                 axisLabel: {
                     color: chartTheme.axisText,
-                    fontSize: 11,
+                    fontSize: 10.5,
                     formatter: payload.metric === 'listen_time'
                         ? axisDuration
                         : (value) => formatNumber(value),
@@ -469,31 +908,87 @@ export function createDataRelations({
                 axisLabel: {
                     color: chartTheme.axisText,
                     fontSize: 11,
-                    width: 96,
+                    width: 92,
                     overflow: 'truncate',
                 },
             },
             series: [
                 {
-                    name: t('relations.current'),
-                    type: 'bar',
-                    barMaxWidth: 14,
-                    data: seriesData(currentField),
-                    itemStyle: { borderRadius: [0, 4, 4, 0] },
+                    name: '__stems__',
+                    type: 'custom',
+                    legendHoverLink: false,
+                    z: 2,
+                    data: stemData,
+                    renderItem: (params, api) => {
+                        const prevVal = api.value(0);
+                        const currVal = api.value(1);
+                        const rowIdx = api.value(2);
+                        const pPrev = api.coord([prevVal, rowIdx]);
+                        const pCurr = api.coord([currVal, rowIdx]);
+                        const meta = stemData[params.dataIndex];
+                        const stroke = meta.growing
+                            ? chartTheme.palette[0]
+                            : colorWithAlpha(chartTheme.axisText, 0.52);
+                        const rightX = Math.max(pPrev[0], pCurr[0]);
+                        return {
+                            type: 'group',
+                            children: [
+                                {
+                                    type: 'line',
+                                    shape: {
+                                        x1: pPrev[0],
+                                        y1: pPrev[1],
+                                        x2: pCurr[0],
+                                        y2: pCurr[1],
+                                    },
+                                    style: {
+                                        stroke,
+                                        lineWidth: 2.4,
+                                    },
+                                },
+                                {
+                                    type: 'text',
+                                    style: {
+                                        x: rightX + 10,
+                                        y: pCurr[1],
+                                        text: meta.deltaText,
+                                        fill: meta.growing ? chartTheme.palette[0] : chartTheme.axisText,
+                                        font: '600 10.5px "SF Mono", ui-monospace, monospace',
+                                        textVerticalAlign: 'middle',
+                                    },
+                                },
+                            ],
+                        };
+                    },
                 },
                 {
                     name: t('relations.previous'),
-                    type: 'bar',
-                    barMaxWidth: 14,
-                    data: seriesData(previousField),
-                    itemStyle: { borderRadius: [0, 4, 4, 0] },
+                    type: 'scatter',
+                    symbolSize: 8,
+                    z: 3,
+                    itemStyle: {
+                        color: chartTheme.surface || '#171e27',
+                        borderColor: chartTheme.axisText,
+                        borderWidth: 2,
+                    },
+                    data: prevPoints,
+                },
+                {
+                    name: t('relations.current'),
+                    type: 'scatter',
+                    symbolSize: 10,
+                    z: 4,
+                    itemStyle: {
+                        color: chartTheme.palette[0],
+                    },
+                    data: currPoints,
                 },
             ],
             media: [{
                 query: { maxWidth: 440 },
                 option: {
-                    grid: { left: 76, right: 12, top: 42, bottom: 32 },
-                    yAxis: { axisLabel: { width: 64 } },
+                    grid: { left: 74, right: 48, top: 38, bottom: 28 },
+                    yAxis: { axisLabel: { width: 62 } },
                 },
             }],
         }, true);
@@ -505,6 +1000,7 @@ export function createDataRelations({
     function render(payload) {
         lastPayload = payload;
         updateText(payload);
+        renderScatter(payload);
         renderTrend(payload);
         renderMatrix(payload);
         renderComparison(payload);
@@ -512,7 +1008,7 @@ export function createDataRelations({
     }
 
     function setAllPanels(state, message) {
-        ['relationTrend', 'relationMatrix', 'relationComparison'].forEach((panel) => (
+        ['relationScatter', 'relationTrend', 'relationMatrix', 'relationComparison'].forEach((panel) => (
             setPanelState(panel, state, message)
         ));
     }
@@ -585,6 +1081,15 @@ export function createDataRelations({
                 onDimensionChange(dimension);
                 updateControls();
                 refresh();
+            });
+        });
+        document.querySelectorAll('.relations-pivot-btn').forEach((button) => {
+            button.addEventListener('click', () => {
+                const pivot = button.dataset.matrixPivot;
+                if (!MATRIX_PIVOTS.includes(pivot) || pivot === matrixPivot) return;
+                matrixPivot = pivot;
+                updateControls();
+                if (lastPayload) renderMatrix(lastPayload);
             });
         });
         updateControls();

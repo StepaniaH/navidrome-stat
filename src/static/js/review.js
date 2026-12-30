@@ -4,7 +4,7 @@ import { UNAUTHORIZED_EVENT } from './http.js';
 import { readPreference } from './prefs.js';
 import { createI18n } from '../localization.js';
 import { ensureLocaleLoaded, loadPageMessages } from './i18n/index.js';
-import { createThemeTokens } from './charts.js';
+import { colorWithAlpha, createThemeTokens } from './charts.js';
 import { albumCoverUrl, coverArtUrl, entityDetailUrl, formatDuration, formatRecordedDuration } from './format.js';
 import { createListbox } from './listbox.js';
 import { THEME_CHANGE_EVENT } from '../theme-bootstrap.js';
@@ -19,6 +19,9 @@ const i18n = createI18n({
 });
 const t = (key, values) => i18n.t(key, values);
 const num = (value) => i18n.formatNumber(value);
+
+const WEEKDAY_KEYS = Object.freeze(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
+const HOUR_LABELS = Object.freeze(Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0')));
 
 let browserTimezone = null;
 try {
@@ -63,9 +66,9 @@ function initialReviewPeriod() {
     return params.get('period') === 'month' || params.has('month') ? 'month' : 'year';
 }
 
+let calendarChart = null;
 let monthlyChart = null;
-let hourlyChart = null;
-let weekdayChart = null;
+let circadianChart = null;
 let currentYear = initialReviewYear();
 let currentMonth = initialReviewMonth();
 let currentPeriod = initialReviewPeriod();
@@ -82,32 +85,19 @@ let knownUsers = [];
 let shareTriggerFocus = null;
 
 function initCharts() {
-    const mount = (id) => echarts.init(document.getElementById(id), null, { renderer: 'canvas' });
+    const mount = (id) => {
+        const el = document.getElementById(id);
+        return el ? echarts.init(el, null, { renderer: 'canvas' }) : null;
+    };
+    calendarChart = mount('reviewCalendarChart');
     monthlyChart = mount('reviewMonthlyChart');
-    hourlyChart = mount('reviewHourlyChart');
-    weekdayChart = mount('reviewWeekdayChart');
+    circadianChart = mount('reviewCircadianChart');
 }
 
-function barOption(categories, values, { horizontal = false, categoryInterval = 0, seriesName = '', valueFormatter = null } = {}) {
+function lineWaveOption(categories, values, { seriesName = '', valueFormatter = null } = {}) {
     const theme = createThemeTokens();
     const base = theme.base;
-    const categoryAxis = {
-        type: 'category',
-        data: categories,
-        axisLine: { lineStyle: { color: theme.axisLine } },
-        axisLabel: {
-            color: theme.axisText,
-            fontSize: 11,
-            hideOverlap: true,
-            interval: categoryInterval,
-        },
-        axisTick: { show: false },
-    };
-    const valueAxis = {
-        type: 'value',
-        axisLabel: { color: theme.axisText, fontSize: 11, hideOverlap: true },
-        splitLine: { lineStyle: { color: theme.gridLine } },
-    };
+    const primary = theme.palette[0];
     return {
         ...base,
         tooltip: {
@@ -115,16 +105,48 @@ function barOption(categories, values, { horizontal = false, categoryInterval = 
             trigger: 'axis',
             ...(valueFormatter ? { valueFormatter } : {}),
         },
-        grid: { left: 8, right: 20, top: 16, bottom: 8, containLabel: true },
-        ...(horizontal
-            ? { xAxis: { ...valueAxis, splitNumber: 4 }, yAxis: categoryAxis }
-            : { xAxis: categoryAxis, yAxis: valueAxis }),
+        grid: { left: 10, right: 18, top: 18, bottom: 10, containLabel: true },
+        xAxis: {
+            type: 'category',
+            boundaryGap: false,
+            data: categories,
+            axisLine: { lineStyle: { color: theme.axisLine } },
+            axisLabel: {
+                color: theme.axisText,
+                fontSize: 11,
+                hideOverlap: true,
+            },
+            axisTick: { show: false },
+        },
+        yAxis: {
+            type: 'value',
+            min: 0,
+            axisLabel: { color: theme.axisText, fontSize: 11, hideOverlap: true },
+            splitLine: { lineStyle: { color: theme.gridLine } },
+        },
         series: [{
-            type: 'bar',
+            type: 'line',
             ...(seriesName ? { name: seriesName } : {}),
+            smooth: 0.36,
+            showSymbol: values.length <= 31,
+            symbol: 'circle',
+            symbolSize: 6,
             data: values,
-            itemStyle: { color: theme.palette[0], borderRadius: horizontal ? [0, 4, 4, 0] : [4, 4, 0, 0] },
-            barMaxWidth: 26,
+            itemStyle: { color: primary },
+            lineStyle: { width: 2.2, color: primary },
+            areaStyle: {
+                color: {
+                    type: 'linear',
+                    x: 0,
+                    y: 0,
+                    x2: 0,
+                    y2: 1,
+                    colorStops: [
+                        { offset: 0, color: colorWithAlpha(primary, 0.3) },
+                        { offset: 1, color: colorWithAlpha(primary, 0.02) },
+                    ],
+                },
+            },
         }],
     };
 }
@@ -156,11 +178,13 @@ async function refreshSupporterSummary({ force = false } = {}) {
 }
 
 function metricValue(entry) {
-    return reviewMetric === 'listen_time' ? Number(entry.total_listen_sec) || 0 : entry.count;
+    return reviewMetric === 'listen_time' ? Number(entry.total_listen_sec) || 0 : Number(entry.count) || 0;
 }
 
 function metricValueFormatter(value) {
-    return reviewMetric === 'listen_time' ? formatDuration(Number(value) || 0, t) : t('unit.plays', { count: num(value) });
+    return reviewMetric === 'listen_time'
+        ? formatDuration(Number(value) || 0, t)
+        : t('unit.plays', { count: num(value) });
 }
 
 function setChartSummary(id, messageKey, entries, labelForEntry) {
@@ -177,6 +201,330 @@ function setChartSummary(id, messageKey, entries, labelForEntry) {
     }));
 }
 
+function buildYearCalendarData(year, entries) {
+    const byDate = new Map();
+    entries.forEach((entry) => {
+        if (entry?.date) byDate.set(String(entry.date), metricValue(entry));
+    });
+    const cells = [];
+    const cursor = new Date(Date.UTC(year, 0, 1));
+    const end = new Date(Date.UTC(year + 1, 0, 1));
+    while (cursor < end) {
+        const y = cursor.getUTCFullYear();
+        const m = String(cursor.getUTCMonth() + 1).padStart(2, '0');
+        const d = String(cursor.getUTCDate()).padStart(2, '0');
+        const iso = `${y}-${m}-${d}`;
+        cells.push([iso, byDate.get(iso) || 0]);
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+    return cells;
+}
+
+function renderCalendarChart(review) {
+    const card = document.getElementById('reviewCalendarCard');
+    const daily = Array.isArray(review.calendar_daily) ? review.calendar_daily : [];
+    const showCalendar = review.period === 'year' && daily.length > 0 && daily.some((e) => metricValue(e) > 0);
+    card.classList.toggle('hidden', !showCalendar);
+    if (!showCalendar || !calendarChart) {
+        calendarChart?.clear();
+        setText('reviewCalendarSummary', '');
+        setText('reviewCalendarMeta', '');
+        return;
+    }
+    const theme = createThemeTokens();
+    const cells = buildYearCalendarData(review.year, daily);
+    const maxVal = Math.max(1, ...cells.map((c) => c[1]));
+    const weekdayLabels = WEEKDAY_KEYS.map((key) => t(`weekday.${key}`));
+    const monthFormatter = new Intl.DateTimeFormat(i18n.getLocale(), { month: 'short', timeZone: 'UTC' });
+    const monthLabels = Array.from({ length: 12 }, (_, m) => monthFormatter.format(new Date(Date.UTC(2024, m, 1))));
+    const activeCount = daily.filter((e) => metricValue(e) > 0).length;
+    setText('reviewCalendarMeta', t('summary.activeDays', { count: num(activeCount) }));
+
+    calendarChart.setOption({
+        ...theme.base,
+        animationDurationUpdate: 350,
+        tooltip: {
+            ...theme.base.tooltip,
+            formatter: (params) => {
+                const [dateStr, val] = params.value || [];
+                return `${dateStr}<br/>${metricValueFormatter(val)}`;
+            },
+        },
+        visualMap: {
+            show: false,
+            min: 0,
+            max: maxVal,
+            inRange: {
+                color: [
+                    colorWithAlpha(theme.axisLine, 0.14),
+                    ...theme.heatmap.slice(1),
+                ],
+            },
+        },
+        calendar: {
+            range: String(review.year),
+            top: 26,
+            left: 34,
+            right: 12,
+            bottom: 10,
+            cellSize: ['auto', 14],
+            splitLine: { show: false },
+            yearLabel: { show: false },
+            itemStyle: {
+                color: colorWithAlpha(theme.axisLine, 0.12),
+                borderWidth: 2.5,
+                borderColor: theme.surface || 'transparent',
+                borderRadius: 3,
+            },
+            dayLabel: {
+                firstDay: 1,
+                color: theme.axisText,
+                fontSize: 10,
+                nameMap: [weekdayLabels[6], ...weekdayLabels.slice(0, 6)],
+            },
+            monthLabel: {
+                color: theme.axisText,
+                fontSize: 10.5,
+                nameMap: monthLabels,
+            },
+        },
+        series: [{
+            type: 'heatmap',
+            coordinateSystem: 'calendar',
+            data: cells,
+            emphasis: {
+                itemStyle: {
+                    borderColor: theme.palette[0],
+                    borderWidth: 1.5,
+                },
+            },
+        }],
+    }, true);
+
+    setChartSummary('reviewCalendarSummary', 'review.aria.calendarSummary', daily, (entry) => entry.date);
+}
+
+function renderMonthlyLeaders(review) {
+    const wrap = document.getElementById('reviewMonthlyLeadersWrap');
+    const list = document.getElementById('reviewMonthlyLeaders');
+    const leaders = Array.isArray(review.monthly_leaders) ? review.monthly_leaders : [];
+    const showLeaders = review.period === 'year' && leaders.length > 0;
+    wrap.classList.toggle('hidden', !showLeaders);
+    list.replaceChildren();
+    if (!showLeaders) return;
+
+    const monthFormatter = new Intl.DateTimeFormat(i18n.getLocale(), { month: 'short', timeZone: 'UTC' });
+    leaders.forEach((entry) => {
+        const li = document.createElement('li');
+        li.className = 'review-leader-card';
+        const monthIdx = Math.max(0, Math.min(11, Number(String(entry.month || '').slice(5, 7)) - 1));
+        const monthLabel = Number.isFinite(monthIdx)
+            ? monthFormatter.format(new Date(Date.UTC(2024, monthIdx, 1)))
+            : String(entry.month || '');
+        const sharePct = Math.max(0, Math.min(100, Number(entry.share_pct) || 0));
+
+        const head = document.createElement('div');
+        head.className = 'review-leader-head';
+        const mSpan = document.createElement('span');
+        mSpan.className = 'review-leader-month';
+        mSpan.textContent = `${String(monthIdx + 1).padStart(2, '0')} · ${monthLabel}`;
+        const shareSpan = document.createElement('span');
+        shareSpan.className = 'review-leader-share';
+        shareSpan.textContent = `${sharePct.toFixed(0)}%`;
+        head.append(mSpan, shareSpan);
+
+        const artist = document.createElement('span');
+        artist.className = 'review-leader-artist';
+        artist.textContent = entry.artist || '-';
+        artist.title = `${entry.artist || '-'} · ${metricValueFormatter(metricValue(entry))}`;
+
+        const bar = document.createElement('div');
+        bar.className = 'review-leader-bar';
+        bar.setAttribute('aria-hidden', 'true');
+        const fill = document.createElement('span');
+        fill.className = 'review-leader-bar-fill';
+        fill.style.width = `${sharePct}%`;
+        bar.appendChild(fill);
+
+        li.append(head, artist, bar);
+        list.appendChild(li);
+    });
+}
+
+function buildCircadianMatrix(review) {
+    const raw = Array.isArray(review.weekday_hourly) ? review.weekday_hourly : [];
+    if (raw.length > 0) {
+        return raw.map((cell) => ({
+            weekday: Number(cell.weekday) || 0,
+            hour: Number(cell.hour) || 0,
+            count: Number(cell.count) || 0,
+            total_listen_sec: Number(cell.total_listen_sec) || 0,
+        }));
+    }
+    // Graceful fallback for legacy payloads lacking weekday_hourly: outer product approximation
+    const weekdays = Array.isArray(review.weekday) ? review.weekday : [];
+    const hours = Array.isArray(review.hourly) ? review.hourly : [];
+    const totalHour = hours.reduce((s, h) => s + (Number(h.count) || 0), 0) || 1;
+    const totalHourSec = hours.reduce((s, h) => s + (Number(h.total_listen_sec) || 0), 0) || 1;
+    const derived = [];
+    for (let w = 0; w < 7; w += 1) {
+        const wRow = weekdays.find((item) => Number(item.weekday) === w) || { count: 0, total_listen_sec: 0 };
+        for (let h = 0; h < 24; h += 1) {
+            const hRow = hours.find((item) => Number(item.hour) === h) || { count: 0, total_listen_sec: 0 };
+            derived.push({
+                weekday: w,
+                hour: h,
+                count: Math.round(((Number(wRow.count) || 0) * (Number(hRow.count) || 0)) / totalHour),
+                total_listen_sec: Math.round(
+                    ((Number(wRow.total_listen_sec) || 0) * (Number(hRow.total_listen_sec) || 0)) / totalHourSec,
+                ),
+            });
+        }
+    }
+    return derived;
+}
+
+function renderCircadianChart(review) {
+    if (!circadianChart) return;
+    const theme = createThemeTokens();
+    const cells = buildCircadianMatrix(review);
+    const weekdayLabels = WEEKDAY_KEYS.map((key) => t(`weekday.${key}`));
+    const points = cells.map((cell) => [cell.hour, cell.weekday, metricValue(cell)]);
+    const maxVal = Math.max(1, ...points.map((p) => p[2]));
+
+    // Weekday vs Weekend share pill (only display when both halves have activity)
+    const shareEl = document.getElementById('reviewWeekdayWeekendShare');
+    const weekdayRows = Array.isArray(review.weekday) ? review.weekday : [];
+    const monFri = weekdayRows
+        .filter((r) => Number(r.weekday) >= 0 && Number(r.weekday) <= 4)
+        .reduce((sum, r) => sum + metricValue(r), 0);
+    const satSun = weekdayRows
+        .filter((r) => Number(r.weekday) >= 5)
+        .reduce((sum, r) => sum + metricValue(r), 0);
+    if (shareEl) {
+        if (monFri > 0 && satSun > 0) {
+            const total = monFri + satSun;
+            const wdPct = Math.round((monFri / total) * 100);
+            shareEl.textContent = t('review.weekdayWeekendShare', {
+                weekday: num(wdPct),
+                weekend: num(100 - wdPct),
+            });
+        } else {
+            shareEl.textContent = '';
+        }
+    }
+
+    circadianChart.setOption({
+        ...theme.base,
+        animationDurationUpdate: 350,
+        tooltip: {
+            ...theme.base.tooltip,
+            formatter: (params) => {
+                const [hour, weekday, val] = params.value || [0, 0, 0];
+                return `${weekdayLabels[weekday] || '?'} ${String(hour).padStart(2, '0')}:00<br/>${metricValueFormatter(val)}`;
+            },
+        },
+        grid: { left: 48, right: 14, top: 12, bottom: 54 },
+        xAxis: {
+            type: 'category',
+            data: HOUR_LABELS,
+            splitArea: { show: false },
+            axisLine: { lineStyle: { color: theme.axisLine } },
+            axisLabel: { color: theme.axisText, fontSize: 10.5, hideOverlap: true },
+            axisTick: { show: false },
+        },
+        yAxis: {
+            type: 'category',
+            data: weekdayLabels,
+            inverse: true,
+            splitArea: { show: false },
+            axisLine: { lineStyle: { color: theme.axisLine } },
+            axisLabel: { color: theme.axisText, fontSize: 11 },
+            axisTick: { show: false },
+        },
+        visualMap: {
+            min: 0,
+            max: maxVal,
+            calculable: false,
+            orient: 'horizontal',
+            left: 'center',
+            bottom: 0,
+            itemWidth: 10,
+            itemHeight: 88,
+            textStyle: { color: theme.axisText, fontSize: 10.5 },
+            inRange: { color: theme.heatmap },
+        },
+        series: [{
+            name: t(reviewMetric === 'listen_time' ? 'metric.listenTime' : 'metric.plays'),
+            type: 'heatmap',
+            cursor: 'default',
+            data: points,
+            itemStyle: { borderRadius: 4, borderWidth: 2, borderColor: 'transparent' },
+            emphasis: { itemStyle: { shadowBlur: 10, shadowColor: theme.shadow } },
+        }],
+    }, true);
+
+    if (cells.length) {
+        const peak = cells.reduce((best, cell) => (metricValue(cell) > metricValue(best) ? cell : best), cells[0]);
+        setText('reviewCircadianSummary', t('review.aria.circadianSummary', {
+            weekday: weekdayLabels[peak.weekday] || String(peak.weekday),
+            hour: String(peak.hour).padStart(2, '0'),
+            value: metricValueFormatter(metricValue(peak)),
+        }));
+    } else {
+        setText('reviewCircadianSummary', '');
+    }
+}
+
+function renderSignature(review) {
+    const strip = document.getElementById('reviewSignature');
+    const sig = review.signature;
+    if (!strip) return;
+    if (!sig || typeof sig !== 'object') {
+        strip.classList.add('hidden');
+        return;
+    }
+    strip.classList.remove('hidden');
+
+    // 1. Top-5 artist share + catalog breadth
+    const top5Pct = sig.top5_artist_share_pct != null ? Number(sig.top5_artist_share_pct) : Number.NaN;
+    setText('reviewSigTop5Value', Number.isFinite(top5Pct) ? `${top5Pct.toFixed(1)}%` : '—');
+    setText('reviewSigCatalogMeta', t('review.signature.catalogBreadth', {
+        artists: num(sig.unique_artists || 0),
+        albums: num(sig.unique_albums || 0),
+    }));
+    const bar = document.getElementById('reviewSigTop5Bar');
+    if (bar) bar.style.width = Number.isFinite(top5Pct) ? `${Math.max(0, Math.min(100, top5Pct))}%` : '0%';
+
+    // 2. Album immersion
+    const runs = Number(sig.album_session_runs) || 0;
+    setText('reviewSigAlbumRunsValue', num(runs));
+    setText('reviewSigAlbumRunsMeta', t('review.signature.albumRuns', { count: num(runs) }));
+
+    // 3. Completion rate + skipped attempts / direct play
+    const completionPct = sig.completion_rate_pct != null ? Number(sig.completion_rate_pct) : Number.NaN;
+    const directPct = sig.direct_play_pct != null ? Number(sig.direct_play_pct) : Number.NaN;
+    setText('reviewSigCompletionValue', Number.isFinite(completionPct) ? `${completionPct.toFixed(1)}%` : '—');
+    const compParts = [
+        t('review.signature.skippedAttempts', { count: num(sig.short_play_count || 0) }),
+    ];
+    if (Number.isFinite(directPct)) {
+        compParts.push(t('review.signature.directPlay', { rate: directPct.toFixed(1) }));
+    }
+    setText('reviewSigCompletionMeta', compParts.join(' · '));
+
+    // 4. Peak circadian window
+    const peak = sig.peak_window;
+    if (peak && peak.weekday != null && peak.hour != null) {
+        const wdLabel = t(`weekday.${WEEKDAY_KEYS[Number(peak.weekday)] || 'mon'}`);
+        setText('reviewSigPeakValue', `${wdLabel} ${String(peak.hour).padStart(2, '0')}:00`);
+        setText('reviewSigPeakMeta', metricValueFormatter(metricValue(peak)));
+    } else {
+        setText('reviewSigPeakValue', '—');
+        setText('reviewSigPeakMeta', '');
+    }
+}
+
 function renderCharts(review) {
     const seriesName = t(reviewMetric === 'listen_time' ? 'metric.listenTime' : 'metric.plays');
     const valueFormatter = (value) => metricValueFormatter(value);
@@ -184,21 +532,18 @@ function renderCharts(review) {
     const periodLabel = review.period === 'month'
         ? (entry) => entry.date.slice(8)
         : (entry) => entry.month.slice(5);
-    monthlyChart.setOption(barOption(
+
+    renderCalendarChart(review);
+
+    monthlyChart.setOption(lineWaveOption(
         periodEntries.map(periodLabel),
         periodEntries.map(metricValue),
         { seriesName, valueFormatter },
-    ));
-    hourlyChart.setOption(barOption(
-        review.hourly.map((entry) => String(entry.hour)),
-        review.hourly.map(metricValue),
-        { categoryInterval: 2, seriesName, valueFormatter },
-    ));
-    weekdayChart.setOption(barOption(
-        review.weekday.map((entry) => t(`weekday.${['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'][entry.weekday]}`)),
-        review.weekday.map(metricValue),
-        { horizontal: true, seriesName, valueFormatter },
-    ));
+    ), true);
+
+    renderMonthlyLeaders(review);
+    renderCircadianChart(review);
+
     setChartSummary(
         'reviewMonthlySummary',
         review.period === 'month' ? 'review.aria.dailySummary' : 'review.aria.monthlySummary',
@@ -209,19 +554,16 @@ function renderCharts(review) {
         'aria-label',
         t(review.period === 'month' ? 'review.aria.dailyChart' : 'review.aria.monthlyChart'),
     );
-    setChartSummary('reviewHourlySummary', 'review.aria.hourlySummary', review.hourly, (entry) => `${entry.hour}:00`);
-    setChartSummary('reviewWeekdaySummary', 'review.aria.weekdaySummary', review.weekday, (entry) => (
-        t(`weekday.${['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'][entry.weekday]}`)
-    ));
     resizeCharts();
 }
 
 function resizeCharts() {
     // Resize only on a real size mismatch: resize() interrupts running
     // update animations, so steady-state calls must be skipped.
-    [monthlyChart, hourlyChart, weekdayChart].forEach((chart) => {
+    [calendarChart, monthlyChart, circadianChart].forEach((chart) => {
         if (!chart) return;
         const dom = chart.getDom();
+        if (dom.clientWidth === 0 || dom.clientHeight === 0) return;
         if (chart.getWidth() !== dom.clientWidth || chart.getHeight() !== dom.clientHeight) {
             chart.resize();
         }
@@ -247,16 +589,16 @@ function coverImage(sourceId, id, className, fallbackText, album, artist) {
     return img;
 }
 
-function renderTopList(listId, entries, { coverId, sourceId, entityType, scope, detailText }) {
+function renderTopList(listId, entries, { coverId, sourceId, entityType, scope, detailText, podium = false }) {
     const list = document.getElementById(listId);
     list.replaceChildren();
     entries.forEach((entry, index) => {
         const li = document.createElement('li');
-        li.className = 'review-top-item';
+        li.className = podium && index === 0 ? 'review-top-item is-lead' : 'review-top-item';
 
         const rank = document.createElement('span');
         rank.className = 'review-top-rank';
-        rank.textContent = String(index + 1);
+        rank.textContent = String(index + 1).padStart(2, '0');
         li.appendChild(rank);
 
         const id = (coverId && entry[coverId])
@@ -293,8 +635,18 @@ function renderTopList(listId, entries, { coverId, sourceId, entityType, scope, 
         }
         const detail = document.createElement('span');
         detail.className = 'review-top-detail';
-        detail.textContent = detailText ? detailText(entry)
-            : `${t('unit.plays', { count: num(entry.count) })} · ${entry.total_listen_sec == null ? '—' : formatDuration(entry.total_listen_sec, t)}`;
+        if (detailText) {
+            detail.textContent = detailText(entry);
+        } else {
+            const detailParts = [
+                t('unit.plays', { count: num(entry.count) }),
+                entry.total_listen_sec == null ? '—' : formatDuration(entry.total_listen_sec, t),
+            ];
+            if ((entityType === 'artist' || entityType === 'album') && Number(entry.unique_tracks) > 0) {
+                detailParts.unshift(t('review.tracksCount', { count: num(entry.unique_tracks) }));
+            }
+            detail.textContent = detailParts.join(' · ');
+        }
         meta.appendChild(detail);
         li.appendChild(meta);
         list.appendChild(li);
@@ -302,7 +654,8 @@ function renderTopList(listId, entries, { coverId, sourceId, entityType, scope, 
 }
 
 function setText(id, value) {
-    document.getElementById(id).textContent = value;
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
 }
 
 function reviewDurationValue(review) {
@@ -352,11 +705,15 @@ function renderReview(review, sourceId) {
     document.getElementById('reviewEmpty').classList.toggle('hidden', hasPlays);
     document.getElementById('reviewContent').classList.toggle('hidden', !hasPlays);
     if (!hasPlays) {
-        [monthlyChart, hourlyChart, weekdayChart].forEach((chart) => chart && chart.clear());
-        ['reviewMonthlySummary', 'reviewHourlySummary', 'reviewWeekdaySummary']
+        [calendarChart, monthlyChart, circadianChart].forEach((chart) => chart && chart.clear());
+        ['reviewCalendarSummary', 'reviewMonthlySummary', 'reviewCircadianSummary']
             .forEach((id) => setText(id, ''));
+        document.getElementById('reviewSignature')?.classList.add('hidden');
+        document.getElementById('reviewCalendarCard')?.classList.add('hidden');
+        document.getElementById('reviewMonthlyLeadersWrap')?.classList.add('hidden');
         return;
     }
+    renderSignature(review);
     renderCharts(review);
     const month = review.period === 'month' ? review.month : 1;
     const lastMonth = review.period === 'month' ? review.month : 12;
@@ -367,9 +724,15 @@ function renderReview(review, sourceId) {
         endDate: `${review.year}-${String(lastMonth).padStart(2, '0')}-${new Date(review.year, lastMonth, 0).getDate()}`,
         artistMode: resolveArtistMode(),
     };
-    renderTopList('reviewTopArtists', review.top_artists, { coverId: 'artist_id', sourceId, entityType: 'artist', scope });
-    renderTopList('reviewTopAlbums', review.top_albums, { coverId: 'cover_art_id', sourceId, entityType: 'album', scope });
-    renderTopList('reviewTopTracks', review.top_tracks, { coverId: 'cover_art_id', sourceId, entityType: 'track', scope });
+    renderTopList('reviewTopArtists', review.top_artists, {
+        coverId: 'artist_id', sourceId, entityType: 'artist', scope, podium: true,
+    });
+    renderTopList('reviewTopAlbums', review.top_albums, {
+        coverId: 'cover_art_id', sourceId, entityType: 'album', scope, podium: true,
+    });
+    renderTopList('reviewTopTracks', review.top_tracks, {
+        coverId: 'cover_art_id', sourceId, entityType: 'track', scope, podium: true,
+    });
     const newTracks = review.new_tracks || [];
     const returning = review.returning_albums || [];
     renderTopList('reviewNewTracks', newTracks, { coverId: 'cover_art_id', sourceId, entityType: 'track', scope });
@@ -692,6 +1055,7 @@ async function loadReview() {
         );
         renderReview(review, sourceId);
         showReviewState(review.total_plays > 0 ? 'content' : 'empty');
+        window.requestAnimationFrame(resizeCharts);
     } catch (error) {
         if (isAbortError(error)) return;
         if (generation !== reviewRequestGeneration) return;
@@ -833,9 +1197,12 @@ async function localize() {
     if (lastReview) {
         setText('reviewPeriodChartTitle', t(lastReview.period === 'month' ? 'review.daily' : 'review.monthly'));
         setText('reviewEmptyMessage', t(lastReview.period === 'month' ? 'review.emptyMonth' : 'review.emptyYear'));
+        if (lastReview.total_plays > 0) {
+            renderSignature(lastReview);
+            renderCharts(lastReview);
+        }
     }
     renderSupporterSeal();
-    if (lastReview && lastReview.total_plays > 0) renderCharts(lastReview);
     redrawShareCardIfOpen();
 }
 
@@ -851,7 +1218,10 @@ function setReviewMetric(metric, { reload = true } = {}) {
         btn.classList.toggle('text-fg-muted', !active);
     });
     renderSupporterSeal();
-    if (lastReview && lastReview.total_plays > 0) renderCharts(lastReview);
+    if (lastReview && lastReview.total_plays > 0) {
+        renderSignature(lastReview);
+        renderCharts(lastReview);
+    }
     redrawShareCardIfOpen();
     if (changed && reload) loadReview();
 }

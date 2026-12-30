@@ -400,7 +400,7 @@ import {
 
     const STATS_PANEL_NAMES = [
         'summary', 'players', 'transcoding', 'hourly', 'daily',
-        'heatmap', 'relationTrend', 'relationMatrix', 'relationComparison',
+        'heatmap', 'relationScatter', 'relationTrend', 'relationMatrix', 'relationComparison',
         'artists', 'albums', 'tracks', 'sources', 'history',
     ];
     const PANEL_CONFIG = {
@@ -457,6 +457,14 @@ import {
             empty: 'weekdayHourChartEmpty',
             error: 'weekdayHourChartError',
             summary: 'weekdayHourChartSummary',
+        },
+        relationScatter: {
+            wrap: 'relationScatterChartWrap',
+            skeleton: 'relationScatterChartSkeleton',
+            contents: [{ id: 'relationScatterChart', hide: 'visibility' }],
+            empty: 'relationScatterChartEmpty',
+            error: 'relationScatterChartError',
+            summary: 'relationScatterChartSummary',
         },
         relationTrend: {
             wrap: 'relationTrendChartWrap',

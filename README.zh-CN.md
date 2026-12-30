@@ -25,9 +25,9 @@
 
 ## 核心特性
 
-- **音乐优先仪表盘与全实体下钻**：汇总实时正在播放、核心总览指标，并排展示**热门艺人**、**热门专辑**与**热门曲目**；点击艺人、专辑、曲目（支持一键跳转所属艺人/专辑）或客户端均可打开带范围的详情抽屉（[使用指南](docs/usage.zh-CN.md)）。
-- **全时区时间趋势与交叉分析**：SQLite 原生全 IANA 时区聚合小时、每日与周时热力图，并提供艺人、专辑与客户端维度的随时间趋势、时段分布与环比对比（[交叉分析与详情视图](docs/data-relations.zh-CN.md)）。
-- **收听回顾与离线分享海报**：支持按自然月或自然年回顾，内置服务器/用户筛选、次数/时长切换、连续天数、首次记录、重听专辑、增长最快艺人，以及纯浏览器本地渲染的 `1080×1350` PNG 分享海报（[使用指南](docs/usage.zh-CN.md)）。
+- **音乐优先仪表盘与全实体下钻**：汇总实时正在播放、四栏细线总览台账（总播放、累计收听、曲库涉猎广度与收听完整率/直出特征），并排展示带首名封套阶梯与曲目广度的**热门艺人**、**热门专辑**与**热门曲目**；点击艺人、专辑、曲目（支持一键跳转所属艺人/专辑）或客户端均可打开带范围的详情抽屉（[使用指南](docs/usage.zh-CN.md)）。
+- **音频链路、设备接力与 2×2 交叉观测**：集成紧凑**客户端与音频链路**分布、**24 小时设备接力**多客户端面积流、每日趋势、周时热力图，以及 2×2 **交叉分析**视图（**品味象限**散点图、**收听潮汐**堆叠流、支持切换 `× 时段` / `× 客户端` / `× 音频链路` 的交叉矩阵，与**周期迁徙**哑铃图）（[交叉分析与详情视图](docs/data-relations.zh-CN.md)）。
+- **收听回顾与双折黑胶分享海报**：支持按自然月或自然年回顾，内置服务器/用户筛选、次数/时长切换、收听特征志（前五集中度、完整专辑连播、收听完整率、峰值作息时段）、**全年 365 天收听织锦**、月度趋势与**月度榜首艺人**、统一 **7 × 24 周时作息矩阵**，以及纯浏览器本地渲染的 `1080×1350` 双折内页风 PNG 分享海报（[使用指南](docs/usage.zh-CN.md)）。
 - **精准采集与合作艺人归属**：借助 OpenSubsonic `playbackReport` 精准拆分单曲循环，支持合作艺人合并或分别计数（[艺人归属](docs/artist-attribution.zh-CN.md)），并内置多用户 ListenBrainz 推送与实时 `playing_now`（[采集与统计口径](docs/collection.zh-CN.md)）。
 - **隐私安全与零停机运维**：可过期可撤销会话与 CSRF 防护、可限定范围的托管只读令牌、1–3,650 天自动保留策略、按用户 JSON 导出/导入/删除、零停机在线 `.tar.gz` 热备份及 Web 在线补齐艺人（[隐私与数据安全](docs/privacy.zh-CN.md) · [运维指南](docs/operations.zh-CN.md)）。
 - **100% 本地分发与高度定制**：8 种按需懒加载界面语言、18 套深浅色预设主题（9 套配色家族 + 自定义色值），全程零公网 CDN、零遥测。
@@ -39,9 +39,9 @@
 
 | | |
 | --- | --- |
-| <img src="assets/screenshots/listening-review.png" alt="年度收听回顾：核心统计、月度与时段分布、热门榜单及回顾亮点"> | <img src="assets/screenshots/review-share-card.png" alt="纯本地生成的 1080×1350 收听回顾 PNG 分享海报"> |
-| <img src="assets/screenshots/dashboard-frappe-rankings.png" alt="服务器来源分布与带封面的最近播放记录表"> | <img src="assets/screenshots/dashboard-frappe-charts.png" alt="客户端、转码、播放时段分布、每日趋势与周时热力图"> |
-| <img src="assets/screenshots/data-relations.png" alt="交叉分析：随时间变化、一天中的分布与上周期对比"> | <img src="assets/screenshots/client-detail.png" alt="实体详情抽屉：趋势图、排名变化、热门曲目与最近播放"> |
+| <img src="assets/screenshots/listening-review.png" alt="年度收听回顾：特征志台账、365 天收听织锦、月度趋势与榜首艺人、7×24 周时作息矩阵及热门榜单"> | <img src="assets/screenshots/review-share-card.png" alt="纯本地生成的 1080×1350 双折黑胶内页风收听回顾 PNG 分享海报"> |
+| <img src="assets/screenshots/dashboard-frappe-rankings.png" alt="服务器来源分布与带封面的最近播放记录表"> | <img src="assets/screenshots/dashboard-frappe-charts.png" alt="客户端与音频链路、24 小时设备接力面积流、每日趋势与周时热力图"> |
+| <img src="assets/screenshots/data-relations.png" alt="2×2 交叉分析：品味象限散点、收听潮汐流、时段/客户端切换矩阵与周期迁徙哑铃图"> | <img src="assets/screenshots/client-detail.png" alt="实体详情抽屉：趋势图、排名变化、热门曲目与最近播放"> |
 | <img src="assets/screenshots/theme-settings.png" alt="主题模式、配色家族与高级自定义颜色"> | |
 
 </details>

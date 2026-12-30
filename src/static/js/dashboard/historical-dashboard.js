@@ -1,4 +1,4 @@
-import { createThemeTokens } from '../charts.js';
+import { colorWithAlpha, createThemeTokens } from '../charts.js';
 import { dailyAverage } from '../daily-average.js';
 import {
     coverArtUrl,
@@ -12,7 +12,9 @@ const WEEKDAY_MESSAGE_KEYS = Object.freeze([
     'weekday.mon', 'weekday.tue', 'weekday.wed', 'weekday.thu',
     'weekday.fri', 'weekday.sat', 'weekday.sun',
 ]);
-const HOUR_LABELS = Object.freeze(Array.from({ length: 24 }, (_, hour) => String(hour)));
+const HOUR_LABELS = Object.freeze(
+    Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0')),
+);
 
 /** Own all historical summary, chart, ranking, and source rendering. */
 export function createHistoricalDashboard({
@@ -110,15 +112,25 @@ export function createHistoricalDashboard({
         );
 
         const activeDays = Number(summary.active_days) || 0;
-        const avgParts = [];
-        if (activeDays > 0) avgParts.push(t('summary.activeDays', { count: activeDays }));
+        const catalogParts = [];
+        if (Number(summary.unique_artists) > 0) {
+            catalogParts.push(t('summary.artistsCount', {
+                count: formatNumber(summary.unique_artists),
+            }));
+        }
+        if (Number(summary.unique_albums) > 0) {
+            catalogParts.push(t('summary.albumsCount', {
+                count: formatNumber(summary.unique_albums),
+            }));
+        }
+        if (activeDays > 0) catalogParts.push(t('summary.activeDays', { count: activeDays }));
         const average = dailyAverage(summary);
         if (Number.isFinite(average)) {
-            avgParts.push(t('summary.playsPerDay', {
+            catalogParts.push(t('summary.playsPerDay', {
                 count: average.toFixed(1),
             }));
         }
-        document.getElementById('statActiveDays').textContent = avgParts.join(' · ');
+        document.getElementById('statActiveDays').textContent = catalogParts.join(' · ');
 
         const direct = transcodingRows.find((row) => row.is_transcoding === 0)?.count || 0;
         const transcoded = transcodingRows.find((row) => row.is_transcoding === 1)?.count || 0;
@@ -132,6 +144,56 @@ export function createHistoricalDashboard({
         } else {
             unique.title = activeDays > 0 ? t('summary.activeDays', { count: activeDays }) : '';
         }
+
+        // Column 4: Listening character (completion rate / direct play / top-5 concentration)
+        const charPrimaryEl = document.getElementById('statListeningCharacter');
+        const charTagEl = document.getElementById('statCharacterTag');
+        const charMetaEl = document.getElementById('statListeningCharacterMeta');
+        const charMeterEl = document.getElementById('statCharacterMeter');
+        const charFillEl = document.getElementById('statCharacterMeterFill');
+        if (charPrimaryEl) {
+            const completionPct = summary.completion_rate_pct != null
+                ? Number(summary.completion_rate_pct)
+                : Number.NaN;
+            const directPct = summary.direct_play_pct != null
+                ? Number(summary.direct_play_pct)
+                : (direct + transcoded > 0 ? (direct / (direct + transcoded)) * 100 : Number.NaN);
+            const top5Pct = summary.top5_artist_share_pct != null
+                ? Number(summary.top5_artist_share_pct)
+                : Number.NaN;
+
+            let primaryRatio = Number.NaN;
+            const metaParts = [];
+            if (Number.isFinite(completionPct)) {
+                charPrimaryEl.textContent = `${completionPct.toFixed(1)}%`;
+                if (charTagEl) charTagEl.textContent = t('summary.completionLabel');
+                primaryRatio = completionPct;
+                if (Number.isFinite(directPct)) {
+                    metaParts.push(t('summary.directPlayShort', { rate: directPct.toFixed(1) }));
+                }
+            } else if (Number.isFinite(directPct)) {
+                charPrimaryEl.textContent = `${directPct.toFixed(1)}%`;
+                if (charTagEl) charTagEl.textContent = t('label.directPlay');
+                primaryRatio = directPct;
+            } else {
+                charPrimaryEl.textContent = '—';
+                if (charTagEl) charTagEl.textContent = '';
+            }
+            if (Number.isFinite(top5Pct)) {
+                metaParts.push(t('summary.top5ShareShort', { rate: top5Pct.toFixed(1) }));
+            }
+            if (charMetaEl) charMetaEl.textContent = metaParts.join(' · ');
+            if (charMeterEl && charFillEl) {
+                if (Number.isFinite(primaryRatio)) {
+                    charMeterEl.classList.remove('hidden');
+                    charFillEl.style.width = `${Math.max(0, Math.min(100, primaryRatio))}%`;
+                } else {
+                    charMeterEl.classList.add('hidden');
+                    charFillEl.style.width = '0%';
+                }
+            }
+        }
+
         setPanelState('summary', 'ready');
         setPanelSummary('summary', t('aria.summaryPlays', {
             plays: formatNumber(summary.total_plays),
@@ -229,47 +291,155 @@ export function createHistoricalDashboard({
         legend.appendChild(table);
         legend.classList.remove('hidden');
 
+        // Client × Signal Path Horizontal Stacked Bar (zero circular pie charts)
+        const chartRows = rows.slice(0, 6);
+        const categories = chartRows.map((item) => item.client_name || t('label.unknownClient'));
+        const directColor = colorPalette[2];
+        const transcodedColor = colorPalette[4];
+        const hasAnyTranscoded = chartRows.some((item) => (Number(item.transcoded_count) || 0) > 0);
+
+        const directSeriesData = chartRows.map((item) => {
+            const totalCount = Number(item.count) || 0;
+            const transcodedCount = Math.max(
+                0,
+                Math.min(totalCount, Number(item.transcoded_count) || 0),
+            );
+            const directCount = Math.max(0, totalCount - transcodedCount);
+            return {
+                value: directCount,
+                totalCount,
+                transcodedCount,
+                listenSec: Number(item.total_listen_sec) || 0,
+                clientName: item.client_name || '',
+                cursor: item.client_name ? 'pointer' : 'default',
+                itemStyle: {
+                    color: directColor,
+                    borderColor: chartTheme.pieSeparator,
+                    borderWidth: 1,
+                    borderRadius: transcodedCount > 0 ? [3, 0, 0, 3] : [3, 3, 3, 3],
+                },
+            };
+        });
+
+        const transcodedSeriesData = chartRows.map((item) => {
+            const totalCount = Number(item.count) || 0;
+            const transcodedCount = Math.max(
+                0,
+                Math.min(totalCount, Number(item.transcoded_count) || 0),
+            );
+            const directCount = Math.max(0, totalCount - transcodedCount);
+            return {
+                value: transcodedCount,
+                totalCount,
+                transcodedCount,
+                listenSec: Number(item.total_listen_sec) || 0,
+                clientName: item.client_name || '',
+                cursor: item.client_name ? 'pointer' : 'default',
+                itemStyle: {
+                    color: transcodedColor,
+                    borderColor: chartTheme.pieSeparator,
+                    borderWidth: 1,
+                    borderRadius: directCount > 0 ? [0, 3, 3, 0] : [3, 3, 3, 3],
+                },
+            };
+        });
+
+        const series = [{
+            name: t('label.directPlay'),
+            type: 'bar',
+            stack: 'client_signal',
+            barMaxWidth: 14,
+            itemStyle: {
+                color: directColor,
+                borderColor: chartTheme.pieSeparator,
+                borderWidth: 1,
+            },
+            data: directSeriesData,
+        }];
+        if (hasAnyTranscoded) {
+            series.push({
+                name: t('label.transcoded'),
+                type: 'bar',
+                stack: 'client_signal',
+                barMaxWidth: 14,
+                itemStyle: {
+                    color: transcodedColor,
+                    borderColor: chartTheme.pieSeparator,
+                    borderWidth: 1,
+                },
+                data: transcodedSeriesData,
+            });
+        }
+
         playerChart.setOption({
             ...chartBase,
-            animationDurationUpdate: 450,
-            color: colorPalette,
-            legend: { show: false },
+            animationDurationUpdate: 400,
+            color: [directColor, transcodedColor],
+            legend: {
+                show: hasAnyTranscoded,
+                top: 0,
+                right: 0,
+                itemWidth: 10,
+                itemHeight: 8,
+                textStyle: { color: chartTheme.axisText, fontSize: 10.5 },
+            },
+            grid: {
+                left: 102,
+                right: 14,
+                top: hasAnyTranscoded ? 24 : 8,
+                bottom: 22,
+            },
             tooltip: {
                 ...chartBase.tooltip,
-                formatter: (params) => `${escapeHtml(params.name || '')}<br/>${t('label.play')} ${formatPlays(params.value)}`,
-            },
-            series: [{
-                name: t('dashboard.clients'),
-                type: 'pie',
-                radius: ['42%', '68%'],
-                center: ['50%', '50%'],
-                universalTransition: true,
-                itemStyle: {
-                    borderRadius: 6,
-                    borderColor: chartTheme.pieSeparator,
-                    borderWidth: 2,
+                trigger: 'axis',
+                axisPointer: { type: 'shadow' },
+                formatter: (params) => {
+                    const list = Array.isArray(params) ? params : [params];
+                    const first = list[0];
+                    if (!first) return '';
+                    const rowMeta = first.data || {};
+                    const lines = [
+                        `<strong>${escapeHtml(first.axisValue || first.name || '')}</strong>`,
+                        `${t('label.play')} ${formatPlays(rowMeta.totalCount ?? first.value)} · ${formatDuration(rowMeta.listenSec)}`,
+                    ];
+                    list.forEach((entry) => {
+                        if (Number(entry.value) > 0) {
+                            lines.push(`${entry.marker}${escapeHtml(entry.seriesName)}: ${formatPlays(entry.value)}`);
+                        }
+                    });
+                    return lines.join('<br/>');
                 },
-                label: {
+            },
+            xAxis: {
+                type: 'value',
+                min: 0,
+                splitNumber: 3,
+                splitLine: { lineStyle: { color: chartTheme.gridLine } },
+                axisLabel: { color: chartTheme.axisText, fontSize: 10.5, hideOverlap: true },
+            },
+            yAxis: {
+                type: 'category',
+                inverse: true,
+                data: categories,
+                axisLine: { lineStyle: { color: chartTheme.axisLine } },
+                axisTick: { show: false },
+                axisLabel: {
                     color: chartTheme.axisText,
                     fontSize: 11,
-                    width: 88,
+                    width: 94,
                     overflow: 'truncate',
                 },
-                labelLine: { length: 10, length2: 8 },
-                data: rows.map((item) => ({
-                    name: item.client_name || t('label.unknownClient'),
-                    value: item.count,
-                    clientName: item.client_name || '',
-                    cursor: item.client_name ? 'pointer' : 'default',
-                })),
-            }],
+            },
+            series,
             media: [{
-                query: { maxWidth: 420 },
+                query: { maxWidth: 360 },
                 option: {
-                    series: [{ label: { show: false } }],
+                    grid: { left: 68, right: 10 },
+                    yAxis: { axisLabel: { width: 60 } },
                 },
             }],
-        });
+        }, true);
+
         setPanelSummary('players', t('aria.clientsSummary', {
             count: formatNumber(rows.length),
             top: rows[0].client_name || t('source.unknown'),
@@ -285,61 +455,125 @@ export function createHistoricalDashboard({
             t('empty.transcoding'),
         );
         if (!rows) return;
-        const transformed = rows.map((item) => ({
-            name: item.is_transcoding === null || item.is_transcoding === undefined
-                ? t('label.unknownTranscoding')
-                : (item.is_transcoding ? t('label.transcoded') : t('label.directPlay')),
-            value: item.count,
-            playsPct: Number(item.plays_pct) || 0,
-            listenPct: Number(item.listen_sec_pct) || 0,
-            listenSec: Number(item.total_listen_sec) || 0,
-        }));
+        const totalCount = Math.max(
+            1,
+            rows.reduce((sum, item) => sum + (Number(item.count) || 0), 0),
+        );
+        let cursorPct = 0;
+        const transformed = rows.map((item) => {
+            const count = Number(item.count) || 0;
+            const sharePct = (count / totalCount) * 100;
+            const startPct = cursorPct;
+            cursorPct = Math.min(100, cursorPct + sharePct);
+            const isUnknown = item.is_transcoding === null || item.is_transcoding === undefined;
+            const isTranscoded = !isUnknown && Boolean(item.is_transcoding);
+            const color = isUnknown
+                ? colorPalette[7]
+                : (isTranscoded ? colorPalette[4] : colorPalette[2]);
+            const playsPct = item.plays_pct != null
+                ? Number(item.plays_pct)
+                : Number(sharePct.toFixed(1));
+            const listenPct = item.listen_sec_pct != null ? Number(item.listen_sec_pct) : playsPct;
+            return {
+                name: isUnknown
+                    ? t('label.unknownTranscoding')
+                    : (isTranscoded ? t('label.transcoded') : t('label.directPlay')),
+                value: [startPct, cursorPct, count],
+                count,
+                playsPct,
+                listenPct,
+                listenSec: Number(item.total_listen_sec) || 0,
+                color,
+            };
+        });
+
+        const segmentCount = transformed.length;
+        const labelGraphics = transformed.map((seg, idx) => {
+            const isRightAligned = segmentCount === 2 && idx === 1;
+            const pctText = `${Number(seg.playsPct).toFixed(1)}%`;
+            const text = `${seg.name} ${pctText} (${formatNumber(seg.count)})`;
+            const position = isRightAligned
+                ? { right: 2, bottom: 2 }
+                : { left: segmentCount > 2 ? `${Math.round((idx / segmentCount) * 100)}%` : 2, bottom: 2 };
+            return {
+                type: 'group',
+                ...position,
+                children: [
+                    {
+                        type: 'circle',
+                        shape: { cx: 4, cy: 6, r: 3.5 },
+                        style: { fill: seg.color },
+                    },
+                    {
+                        type: 'text',
+                        style: {
+                            x: 12,
+                            y: 6,
+                            text,
+                            fill: chartTheme.axisText,
+                            font: '500 11px "SF Mono", ui-monospace, monospace',
+                            textVerticalAlign: 'middle',
+                        },
+                    },
+                ],
+            };
+        });
+
         transcodingChart.setOption({
             ...chartBase,
-            animationDurationUpdate: 450,
-            color: [colorPalette[2], colorPalette[5], colorPalette[7]],
-            legend: {
-                type: 'scroll',
-                bottom: 0,
-                left: 8,
-                right: 8,
-                textStyle: { color: chartTheme.axisText, fontSize: 11 },
-                pageTextStyle: { color: chartTheme.axisText },
-            },
+            animationDurationUpdate: 350,
+            grid: { left: 2, right: 2, top: 8, bottom: 28 },
+            xAxis: { type: 'value', min: 0, max: 100, show: false },
+            yAxis: { type: 'category', data: ['signal'], show: false },
             tooltip: {
                 ...chartBase.tooltip,
+                trigger: 'item',
                 formatter: (params) => {
                     const item = params.data || {};
-                    return `${params.name}<br/>${t('label.play')} ${formatPlays(item.value)} (${item.playsPct ?? 0}%)<br/>${t('label.listening')} ${formatDuration(item.listenSec)} (${item.listenPct ?? 0}%)`;
+                    return `${escapeHtml(params.name || '')}<br/>`
+                        + `${t('label.play')} ${formatPlays(item.count)} (${item.playsPct ?? 0}%)<br/>`
+                        + `${t('label.listening')} ${formatDuration(item.listenSec)} (${item.listenPct ?? 0}%)`;
                 },
             },
+            graphic: labelGraphics,
             series: [{
                 name: t('label.play'),
-                type: 'pie',
+                type: 'custom',
                 cursor: 'default',
-                radius: '62%',
-                center: ['50%', '45%'],
-                universalTransition: true,
-                itemStyle: {
-                    borderRadius: 4,
-                    borderColor: chartTheme.pieSeparator,
-                    borderWidth: 2,
-                },
-                label: {
-                    color: chartTheme.axisText,
-                    fontSize: 11,
-                    width: 96,
-                    overflow: 'truncate',
-                },
                 data: transformed,
-            }],
-            media: [{
-                query: { maxWidth: 420 },
-                option: {
-                    series: [{ label: { show: false } }],
+                renderItem: (params, api) => {
+                    const start = api.coord([api.value(0), 0]);
+                    const end = api.coord([api.value(1), 0]);
+                    const rawWidth = end[0] - start[0];
+                    if (rawWidth <= 0) return null;
+                    const gap = segmentCount > 1 && params.dataIndex < segmentCount - 1 ? 3 : 0;
+                    const width = Math.max(3, rawWidth - gap);
+                    const barHeight = 16;
+                    const isFirst = params.dataIndex === 0;
+                    const isLast = params.dataIndex === segmentCount - 1;
+                    const r = [
+                        isFirst ? 5 : 2,
+                        isLast ? 5 : 2,
+                        isLast ? 5 : 2,
+                        isFirst ? 5 : 2,
+                    ];
+                    return {
+                        type: 'rect',
+                        shape: {
+                            x: start[0],
+                            y: start[1] - barHeight / 2,
+                            width,
+                            height: barHeight,
+                            r,
+                        },
+                        style: {
+                            fill: transformed[params.dataIndex].color,
+                        },
+                    };
                 },
             }],
-        });
+        }, true);
+
         setPanelSummary('transcoding', t('aria.transcodingSummary', {
             direct: formatNumber(rows.find((item) => item.is_transcoding === 0)?.count || 0),
             transcoded: formatNumber(rows.find((item) => item.is_transcoding === 1)?.count || 0),
@@ -347,10 +581,146 @@ export function createHistoricalDashboard({
         }));
     }
 
-    function renderHourlyChart(data) {
+    function renderHourlyChart(hourlyData, clientHourly) {
+        const clientSeries = Array.isArray(clientHourly?.series) ? clientHourly.series : [];
+        const hasClientStream = clientSeries.length > 0 && clientSeries.some(
+            (entry) => Array.isArray(entry.hourly) && entry.hourly.some((v) => Number(v) > 0),
+        );
+
+        if (hasClientStream) {
+            setPanelState('hourly', 'ready');
+            // Place "Other" first at the quiet baseline so primary clients float clearly above.
+            const ordered = [
+                ...clientSeries.filter((s) => s.is_other),
+                ...clientSeries.filter((s) => !s.is_other),
+            ];
+            let paletteIdx = 0;
+            const series = ordered.map((entry) => {
+                const isOther = Boolean(entry.is_other);
+                const color = isOther
+                    ? colorWithAlpha(chartTheme.axisText, 0.55)
+                    : colorPalette[paletteIdx++ % colorPalette.length];
+                const hourlyVals = Array.from({ length: 24 }, (_, h) => Number(entry.hourly?.[h]) || 0);
+                const listenVals = Array.from(
+                    { length: 24 },
+                    (_, h) => Number(entry.hourly_listen_sec?.[h]) || 0,
+                );
+                return {
+                    name: isOther ? t('relations.other') : (entry.client_name || t('label.unknownClient')),
+                    type: 'line',
+                    stack: 'client_hourly',
+                    smooth: 0.36,
+                    showSymbol: false,
+                    symbol: 'circle',
+                    symbolSize: 6,
+                    emphasis: { focus: 'series' },
+                    itemStyle: { color },
+                    lineStyle: { width: isOther ? 1.25 : 1.75, color },
+                    areaStyle: {
+                        color: {
+                            type: 'linear',
+                            x: 0,
+                            y: 0,
+                            x2: 0,
+                            y2: 1,
+                            colorStops: [
+                                { offset: 0, color: colorWithAlpha(color, isOther ? 0.16 : 0.32) },
+                                { offset: 1, color: colorWithAlpha(color, 0.03) },
+                            ],
+                        },
+                    },
+                    data: hourlyVals.map((val, hour) => ({
+                        value: val,
+                        listenSec: listenVals[hour],
+                    })),
+                };
+            });
+
+            const directHourly = Array.isArray(clientHourly.direct_hourly)
+                ? clientHourly.direct_hourly
+                : [];
+            const transcodedHourly = Array.isArray(clientHourly.transcoded_hourly)
+                ? clientHourly.transcoded_hourly
+                : [];
+
+            hourlyChart.setOption({
+                ...chartBase,
+                animationDurationUpdate: 400,
+                legend: {
+                    type: 'scroll',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    itemWidth: 12,
+                    itemHeight: 8,
+                    textStyle: { color: chartTheme.axisText, fontSize: 11 },
+                    pageTextStyle: { color: chartTheme.axisText },
+                },
+                grid: { left: 40, right: 14, top: 36, bottom: 28 },
+                tooltip: {
+                    ...chartBase.tooltip,
+                    trigger: 'axis',
+                    formatter: (params) => {
+                        const list = Array.isArray(params) ? params : [params];
+                        if (!list.length) return '';
+                        const hourIdx = Number(list[0].dataIndex);
+                        const totalHourPlays = list.reduce((s, p) => s + (Number(p.value) || 0), 0);
+                        const lines = [
+                            `<strong>${HOUR_LABELS[hourIdx] || list[0].axisValue}:00</strong> · ${formatPlays(totalHourPlays)}`,
+                        ];
+                        [...list].reverse().forEach((point) => {
+                            const val = Number(point.value) || 0;
+                            if (val <= 0) return;
+                            const listen = Number(point.data?.listenSec) || 0;
+                            const durPart = listen > 0 ? ` · ${formatDuration(listen)}` : '';
+                            lines.push(`${point.marker}${escapeHtml(point.seriesName)}: ${formatPlays(val)}${durPart}`);
+                        });
+                        const dir = Number(directHourly[hourIdx]) || 0;
+                        const trn = Number(transcodedHourly[hourIdx]) || 0;
+                        if (dir + trn > 0) {
+                            lines.push(
+                                `<span style="opacity:0.78">${t('label.directPlay')} ${formatNumber(dir)} · ${t('label.transcoded')} ${formatNumber(trn)}</span>`,
+                            );
+                        }
+                        return lines.join('<br/>');
+                    },
+                },
+                xAxis: {
+                    type: 'category',
+                    boundaryGap: false,
+                    data: HOUR_LABELS,
+                    axisLine: { lineStyle: { color: chartTheme.axisLine } },
+                    axisLabel: { color: chartTheme.axisText, fontSize: 11, hideOverlap: true },
+                    axisTick: { show: false },
+                },
+                yAxis: {
+                    type: 'value',
+                    min: 0,
+                    splitLine: { lineStyle: { color: chartTheme.gridLine } },
+                    axisLabel: { color: chartTheme.axisText, fontSize: 11 },
+                },
+                series,
+            }, true);
+
+            const totalsByHour = Array.from({ length: 24 }, (_, hour) => ({
+                hour,
+                count: clientSeries.reduce((sum, s) => sum + (Number(s.hourly?.[hour]) || 0), 0),
+            }));
+            const peak = totalsByHour.reduce(
+                (best, bucket) => (bucket.count > best.count ? bucket : best),
+                totalsByHour[0],
+            );
+            setPanelSummary('hourly', t('aria.hourlySummary', {
+                hour: formatNumber(peak.hour),
+                plays: formatNumber(peak.count),
+            }));
+            return;
+        }
+
+        // Graceful fallback when client_hourly is absent: smooth area curve (no bar histogram!)
         const rows = beginArrayPanel(
             'hourly',
-            data,
+            hourlyData,
             (items) => items.length > 0 && items.some((item) => Number(item.count) > 0),
             t('empty.hourly'),
         );
@@ -361,13 +731,12 @@ export function createHistoricalDashboard({
         });
         hourlyChart.setOption({
             ...chartBase,
-            animationDurationUpdate: 450,
+            animationDurationUpdate: 400,
             color: [colorPalette[0]],
-            grid: { left: 40, right: 16, top: 16, bottom: 32 },
+            grid: { left: 40, right: 16, top: 18, bottom: 28 },
             tooltip: {
                 ...chartBase.tooltip,
                 trigger: 'axis',
-                axisPointer: { type: 'shadow' },
                 formatter: (params) => {
                     const point = params[0];
                     return `${point.axisValue} ${t('label.hour')}<br/>${t('label.play')} ${formatPlays(point.data)}`;
@@ -375,23 +744,30 @@ export function createHistoricalDashboard({
             },
             xAxis: {
                 type: 'category',
-                data: buckets.map((bucket) => String(bucket.hour)),
+                boundaryGap: false,
+                data: HOUR_LABELS,
                 axisLine: { lineStyle: { color: chartTheme.axisLine } },
                 axisLabel: { color: chartTheme.axisText, fontSize: 11, hideOverlap: true },
                 axisTick: { show: false },
             },
             yAxis: {
                 type: 'value',
+                min: 0,
                 splitLine: { lineStyle: { color: chartTheme.gridLine } },
                 axisLabel: { color: chartTheme.axisText, fontSize: 11 },
             },
             series: [{
                 name: t('metric.plays'),
-                type: 'bar',
+                type: 'line',
+                smooth: 0.36,
+                showSymbol: false,
+                symbol: 'circle',
+                symbolSize: 6,
                 cursor: 'default',
                 data: buckets.map((bucket) => bucket.count),
-                itemStyle: {
-                    borderRadius: [4, 4, 0, 0],
+                itemStyle: { color: colorPalette[0] },
+                lineStyle: { width: 2, color: colorPalette[0] },
+                areaStyle: {
                     color: {
                         type: 'linear',
                         x: 0,
@@ -399,13 +775,13 @@ export function createHistoricalDashboard({
                         x2: 0,
                         y2: 1,
                         colorStops: [
-                            { offset: 0, color: chartTheme.barGradient[0] },
-                            { offset: 1, color: chartTheme.barGradient[1] },
+                            { offset: 0, color: colorWithAlpha(colorPalette[0], 0.34) },
+                            { offset: 1, color: colorWithAlpha(colorPalette[0], 0.03) },
                         ],
                     },
                 },
             }],
-        });
+        }, true);
         const peak = buckets.reduce(
             (best, bucket) => (bucket.count > best.count ? bucket : best),
             buckets[0],
@@ -429,9 +805,9 @@ export function createHistoricalDashboard({
         const counts = sorted.map((item) => Number(item.count));
         dailyChart.setOption({
             ...chartBase,
-            animationDurationUpdate: 450,
+            animationDurationUpdate: 400,
             color: [colorPalette[2]],
-            grid: { left: 40, right: 16, top: 16, bottom: 32 },
+            grid: { left: 40, right: 14, top: 16, bottom: 28 },
             tooltip: {
                 ...chartBase.tooltip,
                 trigger: 'axis',
@@ -450,6 +826,7 @@ export function createHistoricalDashboard({
             },
             yAxis: {
                 type: 'value',
+                min: 0,
                 splitLine: { lineStyle: { color: chartTheme.gridLine } },
                 axisLabel: { color: chartTheme.axisText, fontSize: 11 },
             },
@@ -457,9 +834,10 @@ export function createHistoricalDashboard({
                 name: t('metric.plays'),
                 type: 'line',
                 cursor: 'default',
-                smooth: true,
+                smooth: 0.36,
+                showSymbol: counts.length <= 14,
                 symbol: 'circle',
-                symbolSize: 6,
+                symbolSize: 5,
                 data: counts,
                 lineStyle: { width: 2 },
                 areaStyle: {
@@ -476,7 +854,7 @@ export function createHistoricalDashboard({
                     },
                 },
             }],
-        });
+        }, true);
         setPanelSummary('daily', t('aria.dailySummary', {
             days: formatNumber(sorted.filter((item) => Number(item.count) > 0).length),
             plays: formatNumber(Math.max(0, ...counts)),
@@ -504,21 +882,21 @@ export function createHistoricalDashboard({
         const weekdayLabels = WEEKDAY_MESSAGE_KEYS.map((key) => t(key));
         weekdayHourChart.setOption({
             ...chartBase,
-            animationDurationUpdate: 450,
+            animationDurationUpdate: 400,
             tooltip: {
                 ...chartBase.tooltip,
                 formatter: (params) => {
                     const [hour, weekday, count] = params.value;
-                    return `${weekdayLabels[weekday] || '?'} ${hour} ${t('label.hour')}<br/>${t('label.play')} ${formatPlays(count)}`;
+                    return `${weekdayLabels[weekday] || '?'} ${String(hour).padStart(2, '0')}:00<br/>${t('label.play')} ${formatPlays(count)}`;
                 },
             },
-            grid: { left: 48, right: 16, top: 16, bottom: 80 },
+            grid: { left: 46, right: 12, top: 12, bottom: 58 },
             xAxis: {
                 type: 'category',
                 data: HOUR_LABELS,
                 splitArea: { show: false },
                 axisLine: { lineStyle: { color: chartTheme.axisLine } },
-                axisLabel: { color: chartTheme.axisText, fontSize: 11, hideOverlap: true },
+                axisLabel: { color: chartTheme.axisText, fontSize: 10.5, hideOverlap: true },
                 axisTick: { show: false },
             },
             yAxis: {
@@ -537,8 +915,9 @@ export function createHistoricalDashboard({
                 orient: 'horizontal',
                 left: 'center',
                 bottom: 0,
-                itemWidth: 12,
-                textStyle: { color: chartTheme.axisText, fontSize: 11 },
+                itemWidth: 10,
+                itemHeight: 86,
+                textStyle: { color: chartTheme.axisText, fontSize: 10.5 },
                 inRange: { color: heatmapRamp() },
             },
             series: [{
@@ -547,10 +926,10 @@ export function createHistoricalDashboard({
                 cursor: 'default',
                 data: points,
                 label: { show: false },
-                itemStyle: { borderRadius: 3, borderWidth: 2, borderColor: 'transparent' },
+                itemStyle: { borderRadius: 4, borderWidth: 2, borderColor: 'transparent' },
                 emphasis: { itemStyle: { shadowBlur: 10, shadowColor: chartTheme.shadow } },
             }],
-        });
+        }, true);
         const peak = rows.reduce(
             (best, item) => (Number(item.count) > Number(best.count) ? item : best),
             rows[0],
@@ -585,6 +964,24 @@ export function createHistoricalDashboard({
         return image;
     }
 
+    function buildRankingSecondary(panel, item) {
+        const parts = [];
+        if (panel === 'artists') {
+            if (Number(item.unique_tracks) > 0) {
+                parts.push(t('ranking.tracksCount', { count: formatNumber(item.unique_tracks) }));
+            }
+        } else if (panel === 'albums') {
+            if (item.artist) parts.push(String(item.artist));
+            if (Number(item.unique_tracks) > 0) {
+                parts.push(t('ranking.tracksCount', { count: formatNumber(item.unique_tracks) }));
+            }
+        } else if (panel === 'tracks') {
+            if (item.artist) parts.push(String(item.artist));
+            if (item.album) parts.push(String(item.album));
+        }
+        return parts.join(' · ');
+    }
+
     function renderRankingList({
         containerId,
         panel,
@@ -616,38 +1013,57 @@ export function createHistoricalDashboard({
         );
         if (!rows) return;
         const maxValue = Math.max(1, ...rows.map((item) => Number(item.value) || 0));
+        const summaryTotal = metric === 'listen_time'
+            ? Number(lastSnapshot?.summary?.total_listen_sec) || 0
+            : Number(lastSnapshot?.summary?.total_plays) || 0;
+
         rows.forEach((item, index) => {
             const value = Number(item.value) || 0;
             const count = Number(item.count) || 0;
             const totalListenSec = Number(item.total_listen_sec) || 0;
             const percentage = Math.max(0, Math.min(100, Math.round((value / maxValue) * 100)));
             const labelValue = item[labelKey] != null ? String(item[labelKey]) : '';
-            const secondaryArtist = (panel === 'albums' || panel === 'tracks') && item.artist
-                ? String(item.artist)
-                : '';
+            const secondaryText = buildRankingSecondary(panel, item);
+            const isLead = index === 0;
+
             const listItem = document.createElement('div');
             listItem.className = 'ranking-list-item';
             listItem.setAttribute('role', 'listitem');
             const row = document.createElement('button');
             row.type = 'button';
-            row.className = 'ranking-row';
+            row.className = isLead ? 'ranking-row is-lead' : 'ranking-row';
+
             const rank = document.createElement('div');
             rank.className = 'ranking-rank stat-value';
             rank.setAttribute('aria-hidden', 'true');
-            rank.textContent = String(index + 1);
+            rank.textContent = String(index + 1).padStart(2, '0');
+
             const label = document.createElement('div');
             label.className = 'ranking-label';
-            label.title = secondaryArtist ? `${labelValue} — ${secondaryArtist}` : labelValue;
+            label.title = secondaryText ? `${labelValue} — ${secondaryText}` : labelValue;
+            const labelHead = document.createElement('div');
+            labelHead.className = 'ranking-label-head';
             const primaryLabel = document.createElement('span');
             primaryLabel.className = 'ranking-label-primary';
             primaryLabel.textContent = labelValue || '-';
-            label.appendChild(primaryLabel);
-            if (secondaryArtist) {
+            labelHead.appendChild(primaryLabel);
+            label.appendChild(labelHead);
+            let finalSecondary = secondaryText;
+            if (isLead && summaryTotal > 0 && value > 0) {
+                const sharePct = Math.min(100, (value / summaryTotal) * 100);
+                if (sharePct >= 1) {
+                    finalSecondary = secondaryText
+                        ? `${secondaryText} · ${sharePct.toFixed(1)}%`
+                        : `${sharePct.toFixed(1)}%`;
+                }
+            }
+            if (finalSecondary) {
                 const secondaryLabel = document.createElement('span');
                 secondaryLabel.className = 'ranking-label-secondary';
-                secondaryLabel.textContent = secondaryArtist;
+                secondaryLabel.textContent = finalSecondary;
                 label.appendChild(secondaryLabel);
             }
+
             const cover = createCoverImage({
                 sourceId: item.source_id || sourceId,
                 id: panel === 'albums'
@@ -664,6 +1080,7 @@ export function createHistoricalDashboard({
                 className: 'ranking-cover',
                 onError: (image) => image.replaceWith(createRankingFallback(labelValue)),
             });
+
             const barCell = document.createElement('div');
             barCell.className = 'ranking-bar-cell';
             barCell.setAttribute('aria-hidden', 'true');
@@ -674,6 +1091,7 @@ export function createHistoricalDashboard({
             bar.style.width = `${percentage}%`;
             track.appendChild(bar);
             barCell.appendChild(track);
+
             const countCell = document.createElement('div');
             countCell.className = 'ranking-count stat-value';
             const ariaSummary = metric === 'listen_time'
@@ -691,6 +1109,7 @@ export function createHistoricalDashboard({
                 ? formatPlays(count)
                 : formatDuration(totalListenSec);
             countCell.append(primary, secondary);
+
             row.setAttribute('aria-label', t('entity.openLabel', {
                 name: labelValue || '-',
                 summary: ariaSummary,
@@ -799,7 +1218,7 @@ export function createHistoricalDashboard({
         renderSafely('summary', () => updateSummary(snapshot.summary, snapshot.transcoding));
         renderSafely('players', () => renderPlayerChart(snapshot.players));
         renderSafely('transcoding', () => renderTranscodingChart(snapshot.transcoding));
-        renderSafely('hourly', () => renderHourlyChart(snapshot.hourly));
+        renderSafely('hourly', () => renderHourlyChart(snapshot.hourly, snapshot.client_hourly));
         renderSafely('daily', () => renderDailyChart(snapshot.daily));
         renderSafely('heatmap', () => renderWeekdayHourChart(snapshot.heatmap));
         renderSafely('artists', () => renderTopArtistsChart(snapshot.top_artists, metric));

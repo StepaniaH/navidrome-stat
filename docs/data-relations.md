@@ -6,13 +6,14 @@ The Cross analysis section aggregates existing `play_history` rows across artist
 
 ## Charts
 
-| Chart | Grouping | Visible rows | Time handling |
+| Chart | Grouping | Visible items | Time & axis handling |
 | --- | --- | --- | --- |
-| Over time | Artist, album, or client × time | Top five plus `Other` | Daily through 45 days, weekly through 180 days, monthly after that |
-| Across the day | Artist, album, or client × four six-hour dayparts | Top eight | Buckets follow the selected IANA timezone |
-| Current vs previous period | Artist, album, or client × current/previous period | Top eight by combined value | Compares against the immediately preceding equal-length period; unavailable for all history |
+| Taste footprint | Catalog breadth (`unique_tracks`) × depth (`plays` or `listening time`) | Up to 24 entities | Bubble size reflects replay intensity (`plays / track`); colored by dominant daypart with median quadrant crosshairs |
+| Listening stream | Artist, album, or client × time (stacked area stream) | Top five plus `Other` at baseline | Daily through 45 days, weekly through 180 days, monthly after that |
+| Cross-pivot matrix | `× Time of day` (four 6-hour dayparts) or `× Client` / `× Signal` | Top eight rows | Toggle inline in the card header; daypart buckets follow the selected IANA timezone |
+| Period trajectory | Previous → current connected dumbbell shift | Top eight by combined value | Shows previous hollow node, current solid node, connecting stem, and signed delta %; unavailable for all history |
 
-All three views can measure either play count or recorded listening time. When listening time is selected, the header reports the share of plays that carry a recorded duration and the share whose duration was reported directly by the upstream player. Plays with missing durations still count toward play totals and contribute zero seconds to listening time.
+All four views can measure either play count or recorded listening time. When listening time is selected, the header reports the share of plays that carry a recorded duration and the share whose duration was reported directly by the upstream player. Plays with missing durations still count toward play totals and contribute zero seconds to listening time.
 
 Artist series follow the active [artist attribution mode](artist-attribution.md): in separate mode, collaborations can appear in more than one artist series, while `Other` and duration coverage still count each underlying play once. Album identities use `(source_id, album_id)` when an upstream album ID is present and fall back to `(source_id, album, artist)` for older rows. `Other` and unknown-client buckets do not open a detail drawer because they represent aggregated groups rather than a single entity.
 

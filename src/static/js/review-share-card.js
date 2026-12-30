@@ -1,5 +1,6 @@
 /**
- * Offline HTML5 Canvas renderer for the 1080×1350 Listening Review share poster.
+ * Offline HTML5 Canvas renderer for the 1080×1350 Archival Gatefold Liner-Note
+ * Listening Review share poster.
  *
  * Strictly privacy-safe by default: username, server ID, timezone, and host URL
  * are never drawn unless `includeUsername` is explicitly enabled (and even then
@@ -10,6 +11,7 @@ const CARD_WIDTH = 1080;
 const CARD_HEIGHT = 1350;
 const SANS_FONT = 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 const MONO_FONT = '"SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+const WEEKDAY_KEYS = Object.freeze(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
 
 function readThemePalette() {
     const styles = getComputedStyle(document.documentElement);
@@ -73,6 +75,17 @@ function drawRoundedRectPath(ctx, x, y, w, h, r) {
     ctx.closePath();
 }
 
+function drawHairline(ctx, x1, y1, x2, y2, color, width = 1) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+    ctx.restore();
+}
+
 function truncateText(ctx, text, maxWidth) {
     const value = String(text || '');
     if (ctx.measureText(value).width <= maxWidth) return value;
@@ -109,31 +122,6 @@ function collectDomCovers(listId) {
     });
 }
 
-function drawVinylMotif(ctx, cx, cy, palette) {
-    ctx.save();
-    for (let r = 92; r <= 310; r += 16) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.strokeStyle = withAlpha(palette.accent, palette.isLight ? 0.08 : 0.11);
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-    }
-    // Inner pressed label
-    ctx.beginPath();
-    ctx.arc(cx, cy, 74, 0, Math.PI * 2);
-    ctx.fillStyle = withAlpha(palette.accent, palette.isLight ? 0.12 : 0.16);
-    ctx.fill();
-    ctx.strokeStyle = withAlpha(palette.accent, 0.35);
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, 16, 0, Math.PI * 2);
-    ctx.fillStyle = palette.pageBg;
-    ctx.fill();
-    ctx.restore();
-}
-
 function drawMiniVinyl(ctx, cx, cy, radius, color, centerColor) {
     ctx.save();
     ctx.beginPath();
@@ -156,16 +144,78 @@ function drawMiniVinyl(ctx, cx, cy, radius, color, centerColor) {
     ctx.restore();
 }
 
-function drawThumb(ctx, img, x, y, size, fallbackText, accentColor, palette) {
+function drawPeekingVinylDisc(ctx, cx, cy, radius, palette) {
     ctx.save();
-    drawRoundedRectPath(ctx, x, y, size, size, 10);
+    // Subtle cast shadow
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.34)';
+    ctx.shadowBlur = 20;
+    ctx.shadowOffsetX = 4;
+    ctx.shadowOffsetY = 8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = '#12151e';
+    ctx.fill();
+    ctx.restore();
+
+    // Micro-grooves
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    for (let r = radius - 8; r >= radius * 0.44; r -= 5.5) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+    }
+    // Specular light arc
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.74, -0.7, 0.45);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Pressed center label
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.36, 0, Math.PI * 2);
+    ctx.fillStyle = palette.accent;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.25, 0, Math.PI * 2);
+    ctx.strokeStyle = withAlpha(palette.accentContrast, 0.4);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Spindle hole
+    ctx.beginPath();
+    ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+    ctx.fillStyle = palette.pageBg;
+    ctx.fill();
+    ctx.restore();
+}
+
+function drawSleeve(ctx, img, x, y, size, radius, fallbackText, accentColor, palette, { shadow = false, alpha = 1 } = {}) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (shadow) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.36)';
+        ctx.shadowBlur = 24;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 10;
+    }
+    drawRoundedRectPath(ctx, x, y, size, size, radius);
     ctx.fillStyle = palette.fieldBg;
     ctx.fill();
+    ctx.shadowColor = 'transparent';
+
     let drewImage = false;
     if (img) {
         try {
             ctx.save();
-            drawRoundedRectPath(ctx, x, y, size, size, 10);
+            drawRoundedRectPath(ctx, x, y, size, size, radius);
             ctx.clip();
             ctx.drawImage(img, x, y, size, size);
             ctx.restore();
@@ -175,20 +225,58 @@ function drawThumb(ctx, img, x, y, size, fallbackText, accentColor, palette) {
         }
     }
     if (!drewImage) {
-        drawRoundedRectPath(ctx, x, y, size, size, 10);
+        drawRoundedRectPath(ctx, x, y, size, size, radius);
         ctx.fillStyle = withAlpha(accentColor, palette.isLight ? 0.14 : 0.22);
         ctx.fill();
-        ctx.strokeStyle = withAlpha(accentColor, 0.36);
+        // Archival typographic monogram fallback
+        ctx.strokeStyle = withAlpha(accentColor, 0.32);
         ctx.lineWidth = 1;
+        drawRoundedRectPath(ctx, x + 6, y + 6, size - 12, size - 12, Math.max(2, radius - 3));
         ctx.stroke();
         ctx.fillStyle = accentColor;
-        ctx.font = `700 22px ${SANS_FONT}`;
+        const fontSize = Math.max(18, Math.round(size * 0.34));
+        ctx.font = `700 ${fontSize}px ${SANS_FONT}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         const initial = String(fallbackText || '?').trim().charAt(0).toUpperCase() || '?';
         ctx.fillText(initial, x + size / 2, y + size / 2 + 1);
     }
+
+    // Crisp hairline sleeve edge
+    drawRoundedRectPath(ctx, x, y, size, size, radius);
+    ctx.strokeStyle = withAlpha(palette.border, palette.isLight ? 0.3 : 0.38);
+    ctx.lineWidth = 1;
+    ctx.stroke();
     ctx.restore();
+}
+
+function buildCircadianGrid(review, metric) {
+    const grid = Array.from({ length: 7 }, () => Array(24).fill(0));
+    const raw = Array.isArray(review.weekday_hourly) ? review.weekday_hourly : [];
+    if (raw.length > 0) {
+        raw.forEach((cell) => {
+            const w = Number(cell.weekday);
+            const h = Number(cell.hour);
+            if (w >= 0 && w < 7 && h >= 0 && h < 24) {
+                grid[w][h] = metric === 'listen_time'
+                    ? (Number(cell.total_listen_sec) || 0)
+                    : (Number(cell.count) || 0);
+            }
+        });
+        return grid;
+    }
+    const weekdays = Array.isArray(review.weekday) ? review.weekday : [];
+    const hours = Array.isArray(review.hourly) ? review.hourly : [];
+    const field = metric === 'listen_time' ? 'total_listen_sec' : 'count';
+    const hourSum = hours.reduce((s, item) => s + (Number(item[field]) || 0), 0) || 1;
+    for (let w = 0; w < 7; w += 1) {
+        const wVal = Number(weekdays.find((i) => Number(i.weekday) === w)?.[field]) || 0;
+        for (let h = 0; h < 24; h += 1) {
+            const hVal = Number(hours.find((i) => Number(i.hour) === h)?.[field]) || 0;
+            grid[w][h] = (wVal * hVal) / hourSum;
+        }
+    }
+    return grid;
 }
 
 export function shareCardFilename(review) {
@@ -217,6 +305,8 @@ export function renderReviewShareCard({
     if (!ctx) return;
 
     const palette = readThemePalette();
+    const hairline = withAlpha(palette.border, palette.isLight ? 0.28 : 0.34);
+    const softHairline = withAlpha(palette.border, palette.isLight ? 0.16 : 0.2);
     const chartColors = [
         palette.chart1,
         palette.chart2,
@@ -225,70 +315,41 @@ export function renderReviewShareCard({
         palette.chart5,
     ];
 
-    // 1. Background gradient + atmospheric radial accents
-    const bgGrad = ctx.createLinearGradient(0, 0, CARD_WIDTH, CARD_HEIGHT);
+    // 1. Archival matte paper / studio pressing sheet ground (zero neon blobs)
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, CARD_HEIGHT);
     bgGrad.addColorStop(0, palette.pageBg);
-    bgGrad.addColorStop(0.55, palette.surface);
+    bgGrad.addColorStop(0.5, palette.surface);
     bgGrad.addColorStop(1, palette.pageBg);
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
 
-    const glowTop = ctx.createRadialGradient(140, 80, 20, 140, 80, 560);
-    glowTop.addColorStop(0, withAlpha(palette.accent, palette.isLight ? 0.14 : 0.2));
-    glowTop.addColorStop(1, withAlpha(palette.accent, 0));
-    ctx.fillStyle = glowTop;
-    ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
+    // Subtle tonal header band
+    ctx.fillStyle = withAlpha(palette.surfaceRaised, palette.isLight ? 0.45 : 0.28);
+    ctx.fillRect(36, 36, CARD_WIDTH - 72, 378);
 
-    const glowBottom = ctx.createRadialGradient(920, 1220, 20, 920, 1220, 520);
-    glowBottom.addColorStop(0, withAlpha(palette.chart2, palette.isLight ? 0.1 : 0.15));
-    glowBottom.addColorStop(1, withAlpha(palette.chart2, 0));
-    ctx.fillStyle = glowBottom;
-    ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
+    // Outer archival registration frame
+    ctx.strokeStyle = hairline;
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(36, 36, CARD_WIDTH - 72, CARD_HEIGHT - 72);
 
-    // Subtle concentric vinyl groove motif in top-right
-    drawVinylMotif(ctx, 955, 145, palette);
+    const leftX = 68;
+    const rightX = CARD_WIDTH - 68;
+    const contentW = rightX - leftX;
 
-    // Outer architectural frame
-    drawRoundedRectPath(ctx, 28, 28, CARD_WIDTH - 56, CARD_HEIGHT - 56, 28);
-    ctx.strokeStyle = withAlpha(palette.border, palette.isLight ? 0.28 : 0.35);
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    // 2. Editorial Header
-    const leftX = 64;
-    const contentW = CARD_WIDTH - 128;
-
-    // Eyebrow badge
+    // 2. Band 1: Top Masthead + 2×2 Hairline Ledger (left) & Album Sleeve Triptych + Vinyl Disc (right)
     ctx.save();
-    ctx.font = `700 16px ${MONO_FONT}`;
-    const eyebrowText = t('review.share.eyebrow').toUpperCase();
-    const eyebrowW = Math.min(480, ctx.measureText(eyebrowText).width + 36);
-    drawRoundedRectPath(ctx, leftX, 68, eyebrowW, 36, 18);
-    ctx.fillStyle = withAlpha(palette.accent, palette.isLight ? 0.12 : 0.18);
-    ctx.fill();
-    ctx.strokeStyle = withAlpha(palette.accent, 0.35);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = palette.isLight ? palette.accentStrong : palette.accent;
+    ctx.font = `600 13px ${MONO_FONT}`;
+    ctx.fillStyle = palette.dim;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(truncateText(ctx, eyebrowText, eyebrowW - 28), leftX + 18, 87);
-
-    // Optional opt-in username pill (strictly omitted by default!)
+    let catalogLine = t('review.share.archiveLine');
     if (includeUsername && review.username) {
-        const userLabel = `@${String(review.username)}`;
-        ctx.font = `600 16px ${SANS_FONT}`;
-        const userW = Math.min(320, ctx.measureText(userLabel).width + 30);
-        const userX = leftX + eyebrowW + 14;
-        drawRoundedRectPath(ctx, userX, 68, userW, 36, 18);
-        ctx.fillStyle = palette.surfaceRaised;
-        ctx.fill();
-        ctx.strokeStyle = withAlpha(palette.border, 0.35);
-        ctx.stroke();
-        ctx.fillStyle = palette.muted;
-        ctx.fillText(truncateText(ctx, userLabel, userW - 24), userX + 15, 87);
+        catalogLine = `${catalogLine}  ·  @${String(review.username)}`;
     }
+    ctx.fillText(truncateText(ctx, catalogLine, 540), leftX, 68);
     ctx.restore();
+
+    drawHairline(ctx, leftX, 88, 616, 88, hairline, 1);
 
     // Big Display Period Headline
     const periodHeadline = review.period === 'month' && review.month
@@ -298,296 +359,431 @@ export function renderReviewShareCard({
     ctx.fillStyle = palette.text;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    fitFont(ctx, periodHeadline, contentW - 220, 84, 54, '800', SANS_FONT);
-    ctx.fillText(periodHeadline, leftX, 188);
+    fitFont(ctx, periodHeadline, 540, 82, 52, '800', SANS_FONT);
+    ctx.fillText(periodHeadline, leftX, 174);
 
     const periodSub = review.period === 'month' && review.month
         ? t('review.subtitleMonth', { month: `${review.year}-${String(review.month).padStart(2, '0')}` })
         : t('review.subtitle', { year: String(review.year) });
     const metricTag = t(metric === 'listen_time' ? 'metric.listenTime' : 'metric.plays');
-    ctx.font = `500 22px ${SANS_FONT}`;
+    ctx.font = `500 18px ${SANS_FONT}`;
     ctx.fillStyle = palette.muted;
-    ctx.fillText(truncateText(ctx, `${periodSub} · ${metricTag}`, contentW - 180), leftX, 224);
+    ctx.fillText(truncateText(ctx, `${periodSub} · ${metricTag}`, 540), leftX, 206);
     ctx.restore();
 
-    // 3. 4 KPI Cards
+    // 2×2 Hairline-Divided Typographic Figure Grid (NO rounded SaaS boxes!)
     const listenDisplay = Number(review.total_plays) > 0 && review.duration_quality === 'unknown'
         ? '—'
         : formatRecordedDuration(Number(review.total_listen_sec) || 0, t);
-    const kpis = [
-        {
-            label: t('review.totalPlays'),
-            value: formatNumber(review.total_plays),
-            color: palette.chart1,
-        },
-        {
-            label: t('review.listenTime'),
-            value: listenDisplay,
-            color: palette.chart3,
-        },
-        {
-            label: t('review.uniqueTracks'),
-            value: formatNumber(review.unique_tracks),
-            color: palette.chart2,
-        },
+    const ledgerFigures = [
+        { label: t('review.totalPlays'), value: formatNumber(review.total_plays) },
+        { label: t('review.listenTime'), value: listenDisplay },
+        { label: t('review.uniqueTracks'), value: formatNumber(review.unique_tracks) },
         {
             label: t('review.longestStreak'),
             value: t('review.streakDays', { count: formatNumber(review.longest_streak_days) }),
-            color: palette.chart4,
         },
     ];
-    const kpiGap = 18;
-    const kpiW = (contentW - kpiGap * 3) / 4;
-    const kpiY = 258;
-    const kpiH = 144;
+    const gridX = leftX;
+    const gridY = 232;
+    const gridW = 548;
+    const gridH = 160;
+    const cellW = gridW / 2;
+    const cellH = gridH / 2;
 
-    kpis.forEach((kpi, index) => {
-        const x = leftX + index * (kpiW + kpiGap);
+    drawHairline(ctx, gridX, gridY, gridX + gridW, gridY, hairline, 1);
+    drawHairline(ctx, gridX, gridY + cellH, gridX + gridW, gridY + cellH, softHairline, 1);
+    drawHairline(ctx, gridX + cellW, gridY + 8, gridX + cellW, gridY + gridH - 4, softHairline, 1);
+
+    ledgerFigures.forEach((fig, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const cx = gridX + col * cellW + (col === 1 ? 22 : 0);
+        const cy = gridY + row * cellH;
+        const availW = cellW - (col === 1 ? 24 : 18);
+
         ctx.save();
-        drawRoundedRectPath(ctx, x, kpiY, kpiW, kpiH, 18);
-        ctx.fillStyle = palette.surface;
-        ctx.fill();
-        ctx.strokeStyle = withAlpha(palette.border, palette.isLight ? 0.25 : 0.3);
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-
-        // Top color bar accent
-        drawRoundedRectPath(ctx, x + 18, kpiY + 14, 34, 4, 2);
-        ctx.fillStyle = kpi.color;
-        ctx.fill();
-
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
-        ctx.font = `600 14px ${SANS_FONT}`;
+        ctx.font = `500 14px ${SANS_FONT}`;
         ctx.fillStyle = palette.dim;
-        ctx.fillText(truncateText(ctx, kpi.label.toUpperCase(), kpiW - 36), x + 18, kpiY + 30);
+        ctx.fillText(truncateText(ctx, fig.label, availW), cx, cy + 12);
 
         ctx.fillStyle = palette.text;
         ctx.textBaseline = 'alphabetic';
-        fitFont(ctx, kpi.value, kpiW - 36, 36, 20, '700', SANS_FONT);
-        ctx.fillText(truncateText(ctx, kpi.value, kpiW - 36), x + 18, kpiY + 114);
+        fitFont(ctx, fig.value, availW, 34, 20, '700', SANS_FONT);
+        ctx.fillText(truncateText(ctx, fig.value, availW), cx, cy + 68);
         ctx.restore();
     });
 
-    // 4. Two Side-by-Side Columns: Top Artists & Top Tracks
-    const colGap = 24;
-    const colW = (contentW - colGap) / 2;
-    const colY = 430;
-    const colH = 510;
-
+    // Right Column: Overlapping Top-3 Album Sleeve Triptych + Peeking Vinyl Disc
+    const albumCovers = collectDomCovers('reviewTopAlbums');
     const artistCovers = collectDomCovers('reviewTopArtists');
-    const trackCovers = collectDomCovers('reviewTopTracks');
+    const topAlbums = review.top_albums || [];
+    const topArtists = review.top_artists || [];
+    const sleeveImg = (idx) => albumCovers[idx] || artistCovers[idx] || null;
+    const sleeveTitle = (idx) => topAlbums[idx]?.name || topArtists[idx]?.name || '?';
 
-    const columns = [
+    // #3 sleeve (back-left)
+    drawSleeve(ctx, sleeveImg(2), 656, 134, 118, 8, sleeveTitle(2), palette.chart3, palette, {
+        alpha: 0.72,
+    });
+    // #2 sleeve (mid-left)
+    drawSleeve(ctx, sleeveImg(1), 686, 114, 142, 9, sleeveTitle(1), palette.chart2, palette, {
+        shadow: true,
+        alpha: 0.9,
+    });
+    // Peeking dark micro-grooved vinyl record disc to the right of #1 sleeve
+    drawPeekingVinylDisc(ctx, 916, 192, 94, palette);
+    // Hero #1 album sleeve (196×196)
+    drawSleeve(ctx, sleeveImg(0), 720, 94, 196, 10, sleeveTitle(0), palette.chart1, palette, {
+        shadow: true,
+        alpha: 1,
+    });
+
+    // #1 Pressing Caption beneath triptych
+    const heroAlbum = topAlbums[0] || topArtists[0];
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = `600 11.5px ${MONO_FONT}`;
+    ctx.fillStyle = palette.accent;
+    ctx.fillText(truncateText(ctx, t('review.share.no1Pressing'), 340), 660, 314);
+    ctx.font = `700 19px ${SANS_FONT}`;
+    ctx.fillStyle = palette.text;
+    ctx.fillText(truncateText(ctx, heroAlbum?.name || '—', 350), 660, 336);
+    if (heroAlbum?.artist) {
+        ctx.font = `500 15px ${SANS_FONT}`;
+        ctx.fillStyle = palette.muted;
+        ctx.fillText(truncateText(ctx, heroAlbum.artist, 350), 660, 364);
+    }
+    ctx.restore();
+
+    // 3. Band 2: Gatefold Tracklist (SIDE A · TOP ARTISTS | SIDE B · TOP TRACKS)
+    const gateY = 432;
+    const gateH = 480;
+    const midX = CARD_WIDTH / 2;
+    const sideW = contentW / 2;
+
+    ctx.save();
+    ctx.fillStyle = palette.surface;
+    ctx.fillRect(leftX, gateY, contentW, gateH);
+    ctx.strokeStyle = hairline;
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(leftX, gateY, contentW, gateH);
+
+    // Center fold vertical hairline & header horizontal hairline
+    drawHairline(ctx, midX, gateY, midX, gateY + gateH, hairline, 1);
+    drawHairline(ctx, leftX, gateY + 52, rightX, gateY + 52, hairline, 1);
+
+    const trackCovers = collectDomCovers('reviewTopTracks');
+    const sides = [
         {
             x: leftX,
-            title: t('review.topArtists'),
+            heading: t('review.share.sideA'),
             dotColor: palette.chart1,
             items: (review.top_artists || []).slice(0, 5),
             covers: artistCovers,
-            showArtistSub: false,
+            isArtist: true,
         },
         {
-            x: leftX + colW + colGap,
-            title: t('review.topTracks'),
+            x: midX,
+            heading: t('review.share.sideB'),
             dotColor: palette.chart5,
             items: (review.top_tracks || []).slice(0, 5),
             covers: trackCovers,
-            showArtistSub: true,
+            isArtist: false,
         },
     ];
 
-    columns.forEach((col) => {
-        ctx.save();
-        drawRoundedRectPath(ctx, col.x, colY, colW, colH, 20);
-        ctx.fillStyle = palette.surface;
-        ctx.fill();
-        ctx.strokeStyle = withAlpha(palette.border, palette.isLight ? 0.25 : 0.3);
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-
-        // Column heading
+    sides.forEach((side) => {
+        // Side header
         ctx.beginPath();
-        ctx.arc(col.x + 28, colY + 36, 5.5, 0, Math.PI * 2);
-        ctx.fillStyle = col.dotColor;
+        ctx.arc(side.x + 26, gateY + 26, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = side.dotColor;
         ctx.fill();
 
-        ctx.fillStyle = palette.text;
-        ctx.font = `700 22px ${SANS_FONT}`;
+        ctx.fillStyle = palette.muted;
+        ctx.font = `700 13px ${MONO_FONT}`;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(truncateText(ctx, col.title, colW - 60), col.x + 44, colY + 36);
+        ctx.fillText(truncateText(ctx, side.heading, sideW - 56), side.x + 40, gateY + 26);
 
-        // Horizontal divider
-        ctx.beginPath();
-        ctx.moveTo(col.x + 22, colY + 64);
-        ctx.lineTo(col.x + colW - 22, colY + 64);
-        ctx.strokeStyle = withAlpha(palette.border, 0.22);
-        ctx.lineWidth = 1;
-        ctx.stroke();
+        const maxMetric = Math.max(
+            1,
+            ...side.items.map((it) => (metric === 'listen_time' ? Number(it.total_listen_sec) || 0 : Number(it.count) || 0)),
+        );
 
-        // Rows (up to 5)
-        const rowStartY = colY + 78;
-        const rowH = 82;
-        col.items.forEach((item, idx) => {
+        const rowStartY = gateY + 58;
+        const rowH = 83;
+        side.items.forEach((item, idx) => {
             const ry = rowStartY + idx * rowH;
-            const thumbSize = 48;
+            if (idx > 0) {
+                drawHairline(ctx, side.x + 20, ry, side.x + sideW - 20, ry, softHairline, 1);
+            }
 
-            // Rank
-            ctx.font = `700 17px ${MONO_FONT}`;
-            ctx.fillStyle = idx === 0 ? col.dotColor : palette.dim;
+            // Monospace Rank
+            ctx.font = `700 15px ${MONO_FONT}`;
+            ctx.fillStyle = idx === 0 ? side.dotColor : palette.dim;
             ctx.textAlign = 'right';
             ctx.textBaseline = 'middle';
-            ctx.fillText(String(idx + 1).padStart(2, '0'), col.x + 44, ry + 34);
+            ctx.fillText(String(idx + 1).padStart(2, '0'), side.x + 40, ry + 38);
 
-            // Cover or Initial Badge
-            drawThumb(
+            // 46×46 Sleeve Thumb
+            drawSleeve(
                 ctx,
-                col.covers[idx] || null,
-                col.x + 58,
-                ry + 10,
-                thumbSize,
+                side.covers[idx] || null,
+                side.x + 54,
+                ry + 16,
+                46,
+                6,
                 item.name,
                 chartColors[idx % chartColors.length],
                 palette,
             );
 
-            // Right-side metric value
+            // Right-aligned tabular stat
             const statText = metric === 'listen_time' && item.total_listen_sec != null
                 ? formatDuration(item.total_listen_sec, t)
                 : t('unit.plays', { count: formatNumber(item.count) });
-            ctx.font = `600 15px ${MONO_FONT}`;
-            ctx.fillStyle = palette.muted;
+            ctx.font = `600 14.5px ${MONO_FONT}`;
+            ctx.fillStyle = idx === 0 ? palette.text : palette.muted;
             ctx.textAlign = 'right';
             ctx.textBaseline = 'middle';
             const statW = Math.min(116, ctx.measureText(statText).width + 8);
-            ctx.fillText(truncateText(ctx, statText, 114), col.x + colW - 22, ry + 34);
+            ctx.fillText(truncateText(ctx, statText, 114), side.x + sideW - 22, ry + 34);
 
-            // Text copy area
-            const textX = col.x + 120;
-            const textMaxW = colW - 120 - statW - 28;
+            // Title & Cross-Dimensional Subtitle
+            const textX = side.x + 114;
+            const textMaxW = sideW - 114 - statW - 26;
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
-            ctx.font = `600 19px ${SANS_FONT}`;
+            ctx.font = `${idx === 0 ? '700' : '600'} 17.5px ${SANS_FONT}`;
             ctx.fillStyle = palette.text;
-            const nameY = col.showArtistSub && item.artist ? ry + 23 : ry + 24;
-            ctx.fillText(truncateText(ctx, item.name || '-', textMaxW), textX, nameY);
+            ctx.fillText(truncateText(ctx, item.name || '-', textMaxW), textX, ry + 27);
 
-            ctx.font = `500 15px ${SANS_FONT}`;
-            ctx.fillStyle = palette.dim;
-            const subLine = col.showArtistSub && item.artist
-                ? String(item.artist)
-                : (item.total_listen_sec != null
-                    ? (metric === 'listen_time'
-                        ? t('unit.plays', { count: formatNumber(item.count) })
-                        : formatDuration(item.total_listen_sec, t))
-                    : '');
-            if (subLine) {
-                ctx.fillText(truncateText(ctx, subLine, textMaxW), textX, ry + 48);
+            const subParts = [];
+            if (side.isArtist) {
+                if (Number(item.unique_tracks) > 0) {
+                    subParts.push(t('review.tracksCount', { count: formatNumber(item.unique_tracks) }));
+                }
+                if (item.total_listen_sec != null) {
+                    subParts.push(
+                        metric === 'listen_time'
+                            ? t('unit.plays', { count: formatNumber(item.count) })
+                            : formatDuration(item.total_listen_sec, t),
+                    );
+                }
+            } else if (item.artist) {
+                subParts.push(String(item.artist));
             }
+            const subLine = subParts.join(' · ');
+            if (subLine) {
+                ctx.font = `500 13.5px ${SANS_FONT}`;
+                ctx.fillStyle = palette.dim;
+                ctx.fillText(truncateText(ctx, subLine, textMaxW), textX, ry + 50);
+            }
+
+            // Razor-thin 2px hairline proportion rule
+            const itemVal = metric === 'listen_time' ? Number(item.total_listen_sec) || 0 : Number(item.count) || 0;
+            const ratio = Math.max(0.03, Math.min(1, itemVal / maxMetric));
+            const ruleW = sideW - 136;
+            ctx.fillStyle = softHairline;
+            ctx.fillRect(textX, ry + 67, ruleW, 2);
+            ctx.fillStyle = side.dotColor;
+            ctx.fillRect(textX, ry + 67, Math.round(ruleW * ratio), 2);
         });
-        ctx.restore();
     });
+    ctx.restore();
 
-    // 5. 24-Hour Listening Rhythm Mini Bar Chart
-    const rhythmY = 966;
-    const rhythmH = 228;
+    // 4. Band 3: 7×24 Circadian Listening Matrix (62% left) + Listening Signature Spec Column (38% right)
+    const band3Y = 934;
+    const band3H = 292;
+    const splitX = leftX + Math.round(contentW * 0.61);
+
     ctx.save();
-    drawRoundedRectPath(ctx, leftX, rhythmY, contentW, rhythmH, 20);
     ctx.fillStyle = palette.surface;
-    ctx.fill();
-    ctx.strokeStyle = withAlpha(palette.border, palette.isLight ? 0.25 : 0.3);
+    ctx.fillRect(leftX, band3Y, contentW, band3H);
+    ctx.strokeStyle = hairline;
     ctx.lineWidth = 1.25;
-    ctx.stroke();
+    ctx.strokeRect(leftX, band3Y, contentW, band3H);
 
-    const hourlyBuckets = Array.from({ length: 24 }, (_, hour) => {
-        const entry = (review.hourly || []).find((item) => Number(item.hour) === hour);
-        const val = entry
-            ? (metric === 'listen_time' ? Number(entry.total_listen_sec) || 0 : Number(entry.count) || 0)
-            : 0;
-        return { hour, value: val };
-    });
-    const peakBucket = hourlyBuckets.reduce(
-        (best, bucket) => (bucket.value > best.value ? bucket : best),
-        hourlyBuckets[0],
-    );
-    const maxHourValue = Math.max(1, peakBucket.value);
+    drawHairline(ctx, splitX, band3Y, splitX, band3Y + band3H, hairline, 1);
+    drawHairline(ctx, leftX, band3Y + 48, rightX, band3Y + 48, hairline, 1);
 
-    ctx.fillStyle = palette.text;
-    ctx.font = `700 20px ${SANS_FONT}`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(t('review.hourly'), leftX + 26, rhythmY + 34);
-
-    if (peakBucket.value > 0) {
-        ctx.fillStyle = palette.accent;
-        ctx.font = `600 16px ${MONO_FONT}`;
-        ctx.textAlign = 'right';
-        ctx.fillText(
-            t('review.share.peakHour', { hour: String(peakBucket.hour).padStart(2, '0') }),
-            leftX + contentW - 26,
-            rhythmY + 34,
-        );
+    // Left panel: 7×24 Circadian Listening Matrix
+    const matrixGrid = buildCircadianGrid(review, metric);
+    let peakVal = 0;
+    let peakW = 0;
+    let peakH = 0;
+    for (let w = 0; w < 7; w += 1) {
+        for (let h = 0; h < 24; h += 1) {
+            if (matrixGrid[w][h] > peakVal) {
+                peakVal = matrixGrid[w][h];
+                peakW = w;
+                peakH = h;
+            }
+        }
     }
 
-    const chartLeft = leftX + 28;
-    const chartWidth = contentW - 56;
-    const chartTop = rhythmY + 64;
-    const chartHeight = 114;
-    const chartBottom = chartTop + chartHeight;
-    const slotW = chartWidth / 24;
-    const barW = Math.max(12, slotW - 10);
+    ctx.fillStyle = palette.muted;
+    ctx.font = `700 12.5px ${MONO_FONT}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(truncateText(ctx, t('review.share.rhythmTitle'), 280), leftX + 22, band3Y + 24);
 
-    // Subtle baseline
-    ctx.beginPath();
-    ctx.moveTo(chartLeft, chartBottom);
-    ctx.lineTo(chartLeft + chartWidth, chartBottom);
-    ctx.strokeStyle = withAlpha(palette.border, 0.28);
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    if (peakVal > 0) {
+        const sigPeak = review.signature?.peak_window;
+        const pw = sigPeak?.weekday != null ? Number(sigPeak.weekday) : peakW;
+        const ph = sigPeak?.hour != null ? Number(sigPeak.hour) : peakH;
+        const peakText = t('review.share.peakSlot', {
+            weekday: t(`weekday.${WEEKDAY_KEYS[pw] || 'mon'}`),
+            hour: String(ph).padStart(2, '0'),
+        });
+        ctx.fillStyle = palette.accent;
+        ctx.font = `600 12.5px ${MONO_FONT}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(truncateText(ctx, peakText, 240), splitX - 20, band3Y + 24);
+    }
 
-    hourlyBuckets.forEach((bucket, index) => {
-        const bx = chartLeft + index * slotW + (slotW - barW) / 2;
-        const bh = bucket.value > 0 ? Math.max(6, Math.round((bucket.value / maxHourValue) * chartHeight)) : 3;
-        const by = chartBottom - bh;
-        const isPeak = bucket.hour === peakBucket.hour && bucket.value > 0;
+    const matLeft = leftX + 64;
+    const matTop = band3Y + 68;
+    const matW = splitX - matLeft - 22;
+    const matH = 176;
+    const gap = 3;
+    const tileW = (matW - gap * 23) / 24;
+    const tileH = (matH - gap * 6) / 7;
+    const maxHeat = Math.max(1, peakVal);
 
-        drawRoundedRectPath(ctx, bx, by, barW, bh, 5);
-        if (bucket.value === 0) {
-            ctx.fillStyle = withAlpha(palette.border, 0.22);
-        } else if (isPeak) {
-            ctx.fillStyle = palette.accentStrong;
-        } else {
-            const barGrad = ctx.createLinearGradient(bx, by, bx, chartBottom);
-            barGrad.addColorStop(0, palette.chart1);
-            barGrad.addColorStop(1, withAlpha(palette.chart2, 0.72));
-            ctx.fillStyle = barGrad;
+    for (let w = 0; w < 7; w += 1) {
+        const ty = matTop + w * (tileH + gap);
+        ctx.fillStyle = palette.dim;
+        ctx.font = `500 11.5px ${MONO_FONT}`;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+            truncateText(ctx, t(`weekday.${WEEKDAY_KEYS[w]}`), 42),
+            matLeft - 10,
+            ty + tileH / 2,
+        );
+
+        for (let h = 0; h < 24; h += 1) {
+            const tx = matLeft + h * (tileW + gap);
+            const val = matrixGrid[w][h];
+            const ratio = val > 0 ? Math.min(1, val / maxHeat) : 0;
+            drawRoundedRectPath(ctx, tx, ty, tileW, tileH, 3);
+            if (ratio === 0) {
+                ctx.fillStyle = withAlpha(palette.border, palette.isLight ? 0.14 : 0.16);
+            } else if (ratio < 0.28) {
+                ctx.fillStyle = withAlpha(palette.chart1, 0.26);
+            } else if (ratio < 0.56) {
+                ctx.fillStyle = withAlpha(palette.chart1, 0.54);
+            } else if (ratio < 0.84) {
+                ctx.fillStyle = withAlpha(palette.chart1, 0.82);
+            } else {
+                ctx.fillStyle = palette.chart2;
+            }
+            ctx.fill();
         }
-        ctx.fill();
+    }
 
-        if (bucket.hour % 6 === 0 || bucket.hour === 23) {
-            ctx.fillStyle = palette.dim;
-            ctx.font = `500 14px ${MONO_FONT}`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'top';
-            ctx.fillText(String(bucket.hour).padStart(2, '0'), bx + barW / 2, chartBottom + 10);
+    // Hour axis ticks below matrix
+    [0, 6, 12, 18, 23].forEach((hour) => {
+        const tx = matLeft + hour * (tileW + gap) + tileW / 2;
+        ctx.fillStyle = palette.dim;
+        ctx.font = `500 11.5px ${MONO_FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(String(hour).padStart(2, '0'), tx, matTop + matH + 10);
+    });
+
+    // Right panel: Listening Signature Spec Column
+    const sigX = splitX + 24;
+    const sigW = rightX - sigX - 22;
+    ctx.fillStyle = palette.muted;
+    ctx.font = `700 12.5px ${MONO_FONT}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(truncateText(ctx, t('review.share.signatureTitle'), sigW), sigX, band3Y + 24);
+
+    const sig = review.signature || {};
+    const top5Share = sig.top5_artist_share_pct != null ? Number(sig.top5_artist_share_pct) : Number.NaN;
+    const albumRuns = Number(sig.album_session_runs);
+    const completionPct = sig.completion_rate_pct != null ? Number(sig.completion_rate_pct) : Number.NaN;
+    const directPct = sig.direct_play_pct != null ? Number(sig.direct_play_pct) : Number.NaN;
+
+    const leaders = Array.isArray(review.monthly_leaders) ? review.monthly_leaders : [];
+    const crownedLeader = leaders.find((l) => l.month === review.biggest_month) || leaders[0];
+    const crownedText = crownedLeader
+        ? `${crownedLeader.month} · ${crownedLeader.artist}`
+        : (review.biggest_month || '—');
+
+    const sigRows = [
+        {
+            label: t('review.signature.top5Share'),
+            value: Number.isFinite(top5Share) ? `${top5Share.toFixed(1)}%` : '—',
+            barPct: Number.isFinite(top5Share) ? top5Share : null,
+        },
+        {
+            label: t('review.signature.albumImmersion'),
+            value: Number.isFinite(albumRuns) && review.signature
+                ? t('review.share.albumRunsShort', { count: formatNumber(albumRuns) })
+                : `${formatNumber(review.active_days)} ${t('review.activeDays')}`,
+        },
+        {
+            label: Number.isFinite(completionPct) ? t('review.signature.completionRate') : t('label.directPlay'),
+            value: Number.isFinite(completionPct)
+                ? `${completionPct.toFixed(1)}%`
+                : (Number.isFinite(directPct) ? `${directPct.toFixed(1)}%` : '—'),
+        },
+        {
+            label: t('review.share.crownedMonth'),
+            value: crownedText,
+        },
+    ];
+
+    const sigStartY = band3Y + 56;
+    const sigRowH = 57;
+    sigRows.forEach((row, idx) => {
+        const sy = sigStartY + idx * sigRowH;
+        if (idx > 0) {
+            drawHairline(ctx, sigX, sy, sigX + sigW, sy, softHairline, 1);
+        }
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.font = `500 12px ${SANS_FONT}`;
+        ctx.fillStyle = palette.dim;
+        ctx.fillText(truncateText(ctx, row.label, sigW), sigX, sy + 7);
+
+        ctx.font = `700 16.5px ${SANS_FONT}`;
+        ctx.fillStyle = palette.text;
+        ctx.fillText(truncateText(ctx, row.value, sigW), sigX, sy + 26);
+
+        if (row.barPct != null) {
+            const by = sy + 49;
+            ctx.fillStyle = softHairline;
+            ctx.fillRect(sigX, by, sigW, 3);
+            ctx.fillStyle = palette.accent;
+            ctx.fillRect(sigX, by, Math.round(sigW * Math.max(0, Math.min(1, row.barPct / 100))), 3);
         }
     });
     ctx.restore();
 
-    // 6. Footer Colophon & Gold Vinyl Supporter Seal
-    const footerY = 1244;
+    // 5. Band 4: Archival Colophon Footer & Gold Vinyl Supporter Seal
+    const footerY = 1254;
+    drawHairline(ctx, leftX, footerY - 10, rightX, footerY - 10, hairline, 1);
+
     ctx.save();
-    drawMiniVinyl(ctx, leftX + 18, footerY + 18, 16, palette.accent, palette.pageBg);
+    drawMiniVinyl(ctx, leftX + 16, footerY + 20, 14, palette.accent, palette.pageBg);
     ctx.fillStyle = palette.text;
-    ctx.font = `700 22px ${SANS_FONT}`;
+    ctx.font = `700 19px ${SANS_FONT}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('Navidrome Stat', leftX + 46, footerY + 11);
+    ctx.fillText('Navidrome Stat', leftX + 40, footerY + 12);
 
     ctx.fillStyle = palette.dim;
-    ctx.font = `500 15px ${SANS_FONT}`;
-    ctx.fillText(truncateText(ctx, t('review.share.colophon'), 420), leftX + 46, footerY + 35);
+    ctx.font = `500 13.5px ${SANS_FONT}`;
+    ctx.fillText(truncateText(ctx, t('review.share.colophon'), 420), leftX + 40, footerY + 33);
 
     const supporterActive = Boolean(supporter?.active) && supporter?.show_in_header !== false;
     if (supporterActive) {
@@ -595,23 +791,23 @@ export function renderReviewShareCard({
             supporter.tier === 'patron' ? 'supporter.tier.patron' : 'supporter.tier.personal',
         );
         const sealText = `${t('review.supporter.eyebrow')} · ${tierLabel}`;
-        ctx.font = `700 14px ${MONO_FONT}`;
-        const pillW = Math.min(460, ctx.measureText(sealText).width + 58);
-        const pillX = leftX + contentW - pillW;
-        const pillY = footerY;
-        const pillH = 40;
-        drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 20);
-        ctx.fillStyle = withAlpha(palette.supMain, palette.isLight ? 0.12 : 0.18);
+        ctx.font = `700 12.5px ${MONO_FONT}`;
+        const pillW = Math.min(440, ctx.measureText(sealText).width + 52);
+        const pillX = rightX - pillW;
+        const pillY = footerY + 4;
+        const pillH = 34;
+        drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 6);
+        ctx.fillStyle = withAlpha(palette.supMain, palette.isLight ? 0.1 : 0.14);
         ctx.fill();
-        ctx.strokeStyle = withAlpha(palette.supHi, 0.55);
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = withAlpha(palette.supHi, 0.5);
+        ctx.lineWidth = 1.25;
         ctx.stroke();
 
-        drawMiniVinyl(ctx, pillX + 22, pillY + pillH / 2, 10, palette.supMain, '#111620');
+        drawMiniVinyl(ctx, pillX + 19, pillY + pillH / 2, 8.5, palette.supMain, '#111620');
         ctx.fillStyle = palette.supInk;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(truncateText(ctx, sealText, pillW - 48), pillX + 39, pillY + pillH / 2 + 1);
+        ctx.fillText(truncateText(ctx, sealText, pillW - 42), pillX + 35, pillY + pillH / 2 + 0.5);
     }
     ctx.restore();
 }

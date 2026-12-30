@@ -69,6 +69,7 @@ export function createThemeTokens() {
             },
         }),
         palette: Object.freeze(palette),
+        surface,
         axisText: dim,
         axisLine: border,
         gridLine: colorWithAlpha(border, 0.42),

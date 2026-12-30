@@ -1322,7 +1322,7 @@ test("changing the theme preference recolors charts without a reload", async ({ 
     const styles = getComputedStyle(document.documentElement);
     const option = echarts.getInstanceByDom(document.getElementById("hourlyChart")).getOption();
     return {
-      chart: option.series[0].itemStyle.color.colorStops[1].color,
+      chart: option.series[0].itemStyle.color,
       expectedChart: styles.getPropertyValue("--chart-1").trim(),
       text: option.textStyle.color,
       expectedText: styles.getPropertyValue("--text-muted").trim(),
@@ -1350,7 +1350,7 @@ for (const theme of [
     tooltipShadow: "rgba(14, 18, 25, 0.32) 0px 12px 30px -12px",
   },
 ]) {
-  test(`${theme.name} pie charts use soft seams and theme-aware tooltip elevation`, async ({ page }) => {
+  test(`${theme.name} client chart uses themed signal-path seams and tooltip elevation`, async ({ page }) => {
     await page.addInitScript(({ mode, palette }) => {
       localStorage.setItem("navidrome-theme-mode", mode);
       localStorage.setItem("navidrome-theme-palette", palette);
@@ -1361,14 +1361,19 @@ for (const theme of [
       return Boolean(chart?.getOption()?.series?.[0]?.data?.length);
     });
 
-    const pieStyle = await page.evaluate(() => {
+    const seriesStyle = await page.evaluate(() => {
       const chart = echarts.getInstanceByDom(document.getElementById("playerChart"));
       const series = chart.getOption().series[0];
       chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: 0 });
-      return series.itemStyle;
+      return {
+        type: series.type,
+        borderWidth: series.itemStyle.borderWidth,
+        borderColor: series.itemStyle.borderColor,
+      };
     });
-    expect(pieStyle.borderWidth).toBe(2);
-    expect(pieStyle.borderColor).toBe(theme.separator);
+    expect(seriesStyle.type).toBe("bar");
+    expect(seriesStyle.borderWidth).toBe(1);
+    expect(seriesStyle.borderColor).toBe(theme.separator);
 
     const tooltip = page.locator('#playerChart div[style*="box-shadow"]').last();
     await expect(tooltip).toBeVisible();

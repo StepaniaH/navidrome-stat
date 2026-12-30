@@ -115,6 +115,32 @@
                     <span><span class="review-fact-label" data-i18n="review.firstRecordedTracks">First recorded tracks</span> <span id="reviewFirstRecordedTracks" class="review-fact-value"></span></span>
                 </div>
 
+                <div id="reviewSignature" class="review-signature hidden" aria-label="Listening signature">
+                    <div class="review-signature-cell">
+                        <span class="review-signature-label" data-i18n="review.signature.top5Share">Top-5 artist share</span>
+                        <span id="reviewSigTop5Value" class="review-signature-value">—</span>
+                        <span id="reviewSigCatalogMeta" class="review-signature-meta"></span>
+                        <div class="ledger-proportion-bar" aria-hidden="true">
+                            <span id="reviewSigTop5Bar" class="ledger-proportion-fill"></span>
+                        </div>
+                    </div>
+                    <div class="review-signature-cell">
+                        <span class="review-signature-label" data-i18n="review.signature.albumImmersion">Album immersion</span>
+                        <span id="reviewSigAlbumRunsValue" class="review-signature-value">—</span>
+                        <span id="reviewSigAlbumRunsMeta" class="review-signature-meta"></span>
+                    </div>
+                    <div class="review-signature-cell">
+                        <span class="review-signature-label" data-i18n="review.signature.completionRate">Completion rate</span>
+                        <span id="reviewSigCompletionValue" class="review-signature-value">—</span>
+                        <span id="reviewSigCompletionMeta" class="review-signature-meta"></span>
+                    </div>
+                    <div class="review-signature-cell">
+                        <span class="review-signature-label" data-i18n="review.signature.peakWindow">Peak circadian window</span>
+                        <span id="reviewSigPeakValue" class="review-signature-value">—</span>
+                        <span id="reviewSigPeakMeta" class="review-signature-meta"></span>
+                    </div>
+                </div>
+
                 <div class="review-metric-row">
                     <div role="group" aria-label="Chart metric" data-i18n-attr="aria-label:review.metricToggle" id="reviewMetricControl"
                         class="inline-flex rounded-lg bg-field border border-line-soft p-0.5 text-xs">
@@ -129,23 +155,38 @@
                     </button>
                 </div>
 
-                <div class="review-chart-card review-chart-wide">
-                    <h2 id="reviewPeriodChartTitle" class="review-chart-title" data-i18n="review.monthly">Plays per month</h2>
-                    <div id="reviewMonthlyChart" class="review-chart review-chart-tall" role="img" aria-label="Monthly plays bar chart" aria-describedby="reviewMonthlySummary" data-i18n-attr="aria-label:review.aria.monthlyChart"></div>
-                    <p id="reviewMonthlySummary" class="visually-hidden"></p>
+                <div id="reviewCalendarCard" class="review-chart-card review-chart-wide hidden">
+                    <div class="review-chart-header">
+                        <h2 class="review-chart-title" data-i18n="review.calendar">365-day listening tapestry</h2>
+                        <span id="reviewCalendarMeta" class="review-chart-meta"></span>
+                    </div>
+                    <div id="reviewCalendarChart" class="review-chart review-chart-calendar" role="img"
+                         aria-label="Calendar heatmap of daily listening across the year"
+                         aria-describedby="reviewCalendarSummary"
+                         data-i18n-attr="aria-label:review.aria.calendarChart"></div>
+                    <p id="reviewCalendarSummary" class="visually-hidden"></p>
                 </div>
 
-                <div class="review-charts-row">
-                    <div class="review-chart-card">
-                        <h2 class="review-chart-title" data-i18n="review.hourly">Listening by hour of day</h2>
-                        <div id="reviewHourlyChart" class="review-chart" role="img" aria-label="Listening by hour bar chart" aria-describedby="reviewHourlySummary" data-i18n-attr="aria-label:review.aria.hourlyChart"></div>
-                        <p id="reviewHourlySummary" class="visually-hidden"></p>
+                <div class="review-chart-card review-chart-wide">
+                    <h2 id="reviewPeriodChartTitle" class="review-chart-title" data-i18n="review.monthly">Per month</h2>
+                    <div id="reviewMonthlyChart" class="review-chart review-chart-tall" role="img" aria-label="Monthly plays chart" aria-describedby="reviewMonthlySummary" data-i18n-attr="aria-label:review.aria.monthlyChart"></div>
+                    <p id="reviewMonthlySummary" class="visually-hidden"></p>
+                    <div id="reviewMonthlyLeadersWrap" class="review-leaders-section hidden">
+                        <h3 class="review-leaders-heading" data-i18n="review.monthlyLeaders">Crowned artist by month</h3>
+                        <ol id="reviewMonthlyLeaders" class="review-leaders-grid"></ol>
                     </div>
-                    <div class="review-chart-card">
-                        <h2 class="review-chart-title" data-i18n="review.weekday">Spread across the week</h2>
-                        <div id="reviewWeekdayChart" class="review-chart" role="img" aria-label="Weekday distribution bar chart" aria-describedby="reviewWeekdaySummary" data-i18n-attr="aria-label:review.aria.weekdayChart"></div>
-                        <p id="reviewWeekdaySummary" class="visually-hidden"></p>
+                </div>
+
+                <div class="review-chart-card review-chart-wide">
+                    <div class="review-chart-header">
+                        <h2 class="review-chart-title" data-i18n="review.circadian">Circadian rhythm (7 × 24)</h2>
+                        <span id="reviewWeekdayWeekendShare" class="review-chart-meta"></span>
                     </div>
+                    <div id="reviewCircadianChart" class="review-chart review-chart-circadian" role="img"
+                         aria-label="Weekday by hour circadian listening heatmap"
+                         aria-describedby="reviewCircadianSummary"
+                         data-i18n-attr="aria-label:review.aria.circadianChart"></div>
+                    <p id="reviewCircadianSummary" class="visually-hidden"></p>
                 </div>
 
                 <div class="review-tops-row">

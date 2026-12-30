@@ -11,9 +11,9 @@ Time zones accept standard IANA names (including legacy aliases such as `Europe/
 The dashboard puts your music first:
 
 1. **Now Playing**: Live sessions reported by Navidrome polling and ephemeral ListenBrainz `playing_now` updates, with cached cover art.
-2. **Overview KPIs**: Total plays, listening time, unique tracks, active days, daily average, and previous-period percentage comparisons.
-3. **Top Music**: Side-by-side **Top Artists**, **Top Albums** (with artist subtitles), and **Top Tracks** (with artist subtitles), toggled between **Plays** and **Listening time**.
-4. **Clients, transcoding, time trends, and Cross analysis**: Client usage breakdown, direct-play vs transcoded ratio, Playback by Hour, Daily Trend, Weekday × Hour heatmap, Cross analysis, Server Sources, and Recent Plays.
+2. **4-Column Overview Ledger**: Total plays, listening time, catalog heard (unique tracks alongside unique artists, unique albums, active days, and daily average), and listening character (completion rate, direct-play share, and Top-5 artist concentration).
+3. **Top Music**: Side-by-side **Top Artists** (showing unique track breadth to distinguish deep-catalog anchors from single-track loops), **Top Albums** (artist + track breadth), and **Top Tracks** (artist + album), each led by a featured `#1` sleeve row and toggled between **Plays** and **Listening time**.
+4. **Clients, signal path, device handoff & Cross analysis**: Compact **Clients & Signal Path** breakdown (`Direct Play` vs `Transcoded` signal meter + per-client stacked breakdown), **24-Hour Device Handoff** multi-client stream, Daily Trend, Weekday × Hour heatmap, 2×2 Cross analysis observatory, Server Sources, and Recent Plays.
 
 **Recent Plays** lets you customize visible columns separately for desktop and mobile (stored locally in the browser). Its info button shows sessions that ended below the counting threshold. Click **View all** to open `/history`, which inherits the dashboard's date, timezone, server, and user filters, supports track/artist/album search with cursor pagination, and links every track, artist, and album straight into its scoped detail view.
 
@@ -25,7 +25,7 @@ In **Settings > Preferences > Daily average**, choose **Calendar days** (default
 
 ## Cross analysis and universal detail drawers
 
-The **Cross analysis** section compares top artists, albums, or clients across three views: **Over time**, **Across the day** (four 6-hour dayparts), and **Current vs previous period**, using either plays or listening time.
+The **Cross analysis** 2×2 observatory compares top artists, albums, or clients across four cross-dimensional views using either plays or listening time: **Taste footprint** (catalog breadth vs depth quadrant scatter), **Listening stream** (stacked smooth area flow), **Cross-pivot matrix** (toggleable between four 6-hour dayparts and `× Client` or `× Signal`), and **Period trajectory** (previous → current connected dumbbell shift).
 
 Clicking any **artist**, **album**, **track**, or **client** opens a scoped detail drawer showing totals, average time per play, unique tracks, first and latest plays, prior-period rank change, daily trend chart, top tracks, and recent plays:
 
@@ -40,9 +40,11 @@ Use **Settings > Preferences > Collaborating artists** to keep multi-artist cred
 Open **Listening Review** (`/review`) to explore any calendar **year** or **month** across your recorded history:
 
 - **Header filters**: Switch between Year and Month mode, pick from dynamically populated `available_years`, and filter by **Server** or **User** directly in the review header.
-- **Metric toggle**: Switch between **Plays** and **Listening time** to update both the distribution charts (monthly/daily, hourly, weekday) and top lists.
+- **Listening signature**: Summarizes Top-5 artist share across unique artists and albums, full-album consecutive immersion runs, play completion rate vs skipped attempts, and peak circadian window.
+- **Visualizations**: Includes a **365-day listening tapestry** calendar heatmap (Year mode), a smooth seasonal/daily horizon wave paired with **Crowned artist by month** liner notes, and a unified **7 × 24 circadian rhythm** heatmap with weekday vs weekend share.
+- **Metric toggle**: Switch between **Plays** and **Listening time** to update the tapestry, seasonal wave, circadian matrix, and top lists.
 - **Highlights**: Includes up to 10 **New discoveries** (tracks first appearing in stored history during that period), up to 5 **Returning albums** (played again after a gap of 90+ days), and the **Fastest-rising artist** among the current top 10 compared to the prior period.
-- **Offline Share Card**: Click **Share card** to render a crisp `1080×1350` PNG poster locally in your browser using HTML5 `<canvas>`—styled to match your active theme, complete with cover art, 24-hour listening rhythm, and Gold Vinyl seal (when active). Personal details (username, server ID, timezone, and host URL) are hidden by default; check **Include username on card** if you want your username shown. Copy to clipboard or download the PNG directly.
+- **Offline Gatefold Share Poster**: Click **Share card** to render a crisp `1080×1350` Gatefold Liner-Note PNG poster locally in your browser using HTML5 `<canvas>`—styled to match your active theme, complete with an overlapping Top-3 album sleeve triptych & peeking vinyl disc, Side A / Side B tracklists with track breadth, native `7 × 24` circadian matrix, Listening Signature specs, and Gold Vinyl seal (when active). Personal details (username, server ID, timezone, and host URL) are hidden by default; check **Include username on card** if you want your username shown. Copy to clipboard or download the PNG directly.
 
 ## Appearance and language
 
