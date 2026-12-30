@@ -12,6 +12,7 @@ FROM python:3.11-slim AS runner
 
 ARG APP_VERSION=0.9.6
 ENV APP_VERSION=${APP_VERSION}
+ENV DATABASE_URL=/data/navidrome_stats.db
 
 WORKDIR /app
 

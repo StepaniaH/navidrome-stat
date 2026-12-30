@@ -83,10 +83,45 @@ _ARTIST_UNIQUE_TRACKS_SQL = """
         COALESCE(source_id, ?) || char(31) ||
         CASE
             WHEN track_id IS NOT NULL AND track_id != '' THEN 'id:' || track_id
-            ELSE 'legacy:' || COALESCE(title, '') || char(31) || COALESCE(album, '')
+            ELSE 'legacy:' || COALESCE(title, '') || char(31)
+                 || COALESCE(artist, '') || char(31) || COALESCE(album, '')
         END
     ))
 """
+
+
+def _artist_provenance_expr(id_column: str) -> str:
+    """Single-row provenance tuple ensuring artist_id/album_id and source_id match."""
+    return f"""
+        CASE
+            WHEN NULLIF({id_column}, '') IS NOT NULL
+                THEN '2' || char(31) || {id_column} || char(31) || COALESCE(NULLIF(source_id, ''), ?)
+            WHEN NULLIF(album_id, '') IS NOT NULL
+                THEN '1' || char(31) || album_id || char(31) || COALESCE(NULLIF(source_id, ''), ?)
+            ELSE '0' || char(31) || '' || char(31) || COALESCE(NULLIF(source_id, ''), ?)
+        END
+    """
+
+
+def _artist_provenance_sql(id_column: str) -> str:
+    return f"MAX({_artist_provenance_expr(id_column)})"
+
+
+def _unpack_artist_provenance(
+    packed: str | None,
+) -> tuple[str | None, str | None, str | None]:
+    if not packed:
+        return None, None, None
+    parts = packed.split("\x1f", 2)
+    if len(parts) != 3:
+        return None, None, None
+    tier, art_id, src_id = parts
+    source_id = src_id or LEGACY_SOURCE_ID
+    if tier == "2" and art_id:
+        return art_id, art_id, source_id
+    if tier == "1" and art_id:
+        return None, art_id, source_id
+    return None, None, source_id
 
 
 def _album_match_sql(
@@ -670,12 +705,14 @@ async def _get_top_entity(
     else:
         value_expr = "COALESCE(SUM(listen_duration_sec), 0)"
 
-    # MAX over text picks one deterministic non-empty id per entity name;
-    # NULLIF keeps blank identifiers from winning over real ones.
+    # Pack coherent (tier, art_id, source_id) from one row before MAX() so
+    # artist_id/album_id and source_id never come from different servers.
     if entity_id_column:
-        id_expr = f"MAX(NULLIF({id_column}, '')) AS entity_id, "
+        prov_expr = f"{_artist_provenance_sql(id_column)} AS artwork_provenance, "
+        prov_params = [LEGACY_SOURCE_ID, LEGACY_SOURCE_ID, LEGACY_SOURCE_ID]
     else:
-        id_expr = ""
+        prov_expr = ""
+        prov_params = []
 
     path = _path(db_path)
     pred, params = _window_predicate(days, timezone_name, start_date, end_date)
@@ -716,14 +753,14 @@ async def _get_top_entity(
                 f"""
                 SELECT
                     artist AS name,
-                    {id_expr}
+                    {prov_expr}
                     COALESCE(SUM(listen_duration_sec), 0) AS total_listen_sec,
                     {_ARTIST_UNIQUE_TRACKS_SQL} AS unique_tracks
                 FROM play_history
                 WHERE {seek_sql}artist IN ({placeholders}) AND ({pred})
                 GROUP BY artist
                 """,
-                [LEGACY_SOURCE_ID, *seek_params, *names, *params],
+                [*prov_params, LEGACY_SOURCE_ID, *seek_params, *names, *params],
             ) as cursor:
                 details = {row["name"]: row for row in await cursor.fetchall()}
             out = []
@@ -739,7 +776,12 @@ async def _get_top_entity(
                     "unique_tracks": int(detail["unique_tracks"] or 0) if detail else 0,
                 }
                 if entity_id_column:
-                    entry[entity_id_column] = detail["entity_id"] if detail else None
+                    art_id, cover_id, resolved_src = _unpack_artist_provenance(
+                        detail["artwork_provenance"] if detail else None
+                    )
+                    entry[entity_id_column] = art_id
+                    entry["cover_art_id"] = cover_id
+                    entry["source_id"] = resolved_src
                 out.append(entry)
             return out
 
@@ -747,7 +789,7 @@ async def _get_top_entity(
             f"""
             SELECT
                 {name_column} AS name,
-                {id_expr}
+                {prov_expr}
                 COUNT(*) AS count,
                 COALESCE(SUM(listen_duration_sec), 0) AS total_listen_sec,
                 {value_expr} AS value
@@ -757,7 +799,7 @@ async def _get_top_entity(
             ORDER BY value DESC, {name_column} ASC
             LIMIT ?
             """,
-            [*params, limit],
+            [*prov_params, *params, limit],
         ) as cursor:
             rows = await cursor.fetchall()
 
@@ -814,6 +856,11 @@ async def _get_top_entity(
         if entity_column == "artist":
             entry["unique_tracks"] = unique_track_map.get(row["name"], 0)
         if entity_id_column:
-            entry[f"{entity_id_column}"] = row["entity_id"]
+            art_id, cover_id, resolved_src = _unpack_artist_provenance(
+                row["artwork_provenance"]
+            )
+            entry[f"{entity_id_column}"] = art_id
+            entry["cover_art_id"] = cover_id
+            entry["source_id"] = resolved_src
         out.append(entry)
     return out

@@ -27,7 +27,7 @@ from src.privacy_ops import (
     delete_user_data,
     import_user_data,
 )
-from src.review_queries import get_review_summary
+from src.review_queries import current_review_year, get_review_summary
 from src.runtime_state import runtime_state
 from src.server_registry import delete_server, save_server
 from src.stats_query_entities import EntityIdentity
@@ -138,11 +138,16 @@ class StatsService:
 
     async def _invalidate_after_playback_write(
         self,
-        played_at: str | None = None,
+        played_at=None,
+        *,
+        affects_recorded_years: bool = True,
     ) -> None:
         try:
             if hasattr(self._cache, "invalidate_for_play"):
-                await self._cache.invalidate_for_play(played_at)
+                await self._cache.invalidate_for_play(
+                    played_at,
+                    affects_recorded_years=affects_recorded_years,
+                )
             else:
                 await self._cache.invalidate()
         except Exception as exc:
@@ -153,18 +158,16 @@ class StatsService:
             )
 
     @staticmethod
-    def _earliest_played_at(events: list[dict]) -> str | None:
-        earliest_year: int | None = None
-        earliest_raw: str | None = None
+    def _distinct_year_instants(events: list[dict]) -> list[str] | None:
+        by_year: dict[int, str] = {}
         for event in events:
             raw = event.get("played_at")
             event_year = _extract_event_year(raw)
-            if event_year is None:
+            if event_year is None or not isinstance(raw, str):
                 return None
-            if earliest_year is None or event_year < earliest_year:
-                earliest_year = event_year
-                earliest_raw = raw
-        return earliest_raw
+            if event_year not in by_year:
+                by_year[event_year] = raw
+        return list(by_year.values()) if by_year else None
 
     async def record_session(self, session: dict) -> None:
         source_id = str(session.get("source_id") or "legacy")
@@ -199,6 +202,10 @@ class StatsService:
                 runtime_state.record_save_failure(source_id)
                 raise
             runtime_state.record_save_success(source_id)
+            await self._invalidate_after_playback_write(
+                attempt.get("last_seen_at"),
+                affects_recorded_years=False,
+            )
 
     async def record_imported_events(self, events: list[dict]) -> int:
         """Write importer events through the idempotent dedup path."""
@@ -220,7 +227,7 @@ class StatsService:
                     raise
             if imported:
                 await self._invalidate_after_playback_write(
-                    self._earliest_played_at(events)
+                    self._distinct_year_instants(events)
                 )
             return imported
         finally:
@@ -328,7 +335,7 @@ class StatsService:
     async def review(
         self,
         *,
-        year: int,
+        year: int | None = None,
         timezone_name: str,
         source_id: str | None = None,
         username: str | None = None,
@@ -336,7 +343,21 @@ class StatsService:
         month: int | None = None,
         metric: str = "plays",
     ):
-        key = ("review", year, month, timezone_name, source_id, username, artist_mode, metric)
+        key = (
+            ("review", year, month, timezone_name, source_id, username, artist_mode, metric)
+            if year is not None
+            else (
+                "review",
+                None,
+                current_review_year(timezone_name),
+                month,
+                timezone_name,
+                source_id,
+                username,
+                artist_mode,
+                metric,
+            )
+        )
 
         async def build() -> dict:
             summary = await get_review_summary(

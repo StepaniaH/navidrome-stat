@@ -1,5 +1,6 @@
 """SQLite schema, migrations, and the shared metadata key/value store."""
 
+from datetime import timezone
 from pathlib import Path
 
 import aiosqlite
@@ -316,28 +317,7 @@ async def _apply_migrations(db: aiosqlite.Connection, db_path: str) -> None:
             if "played_at_epoch" not in columns:
                 await db.execute(f"ALTER TABLE {table} ADD COLUMN played_at_epoch INTEGER")
             await db.execute(f"UPDATE {table} SET played_at_epoch = unixepoch(played_at)")
-            await db.execute(f"""
-                CREATE TRIGGER IF NOT EXISTS trg_{table}_played_at_epoch_insert
-                AFTER INSERT ON {table}
-                FOR EACH ROW
-                WHEN NEW.played_at_epoch IS NOT unixepoch(NEW.played_at)
-                BEGIN
-                    UPDATE {table}
-                    SET played_at_epoch = unixepoch(NEW.played_at)
-                    WHERE id = NEW.id;
-                END
-            """)
-            await db.execute(f"""
-                CREATE TRIGGER IF NOT EXISTS trg_{table}_played_at_epoch_update
-                AFTER UPDATE OF played_at ON {table}
-                FOR EACH ROW
-                WHEN NEW.played_at_epoch IS NOT unixepoch(NEW.played_at)
-                BEGIN
-                    UPDATE {table}
-                    SET played_at_epoch = unixepoch(NEW.played_at)
-                    WHERE id = NEW.id;
-                END
-            """)
+            await _recreate_played_at_epoch_triggers_for_table(db, table)
 
         await db.execute("""
             CREATE INDEX IF NOT EXISTS idx_play_history_played_at_epoch
@@ -446,6 +426,64 @@ async def _encrypt_saved_credentials(db: aiosqlite.Connection, db_path: str) -> 
         await set_meta_value(db, "source_password", encrypt(fallback, key))
 
 
+async def _recreate_played_at_epoch_triggers_for_table(
+    db: aiosqlite.Connection,
+    table: str,
+) -> None:
+    """Keep played_at_epoch synced without clobbering Python-parsed compact offsets."""
+    await db.execute(f"DROP TRIGGER IF EXISTS trg_{table}_played_at_epoch_insert")
+    await db.execute(f"DROP TRIGGER IF EXISTS trg_{table}_played_at_epoch_update")
+    await db.execute(f"""
+        CREATE TRIGGER trg_{table}_played_at_epoch_insert
+        AFTER INSERT ON {table}
+        FOR EACH ROW
+        WHEN unixepoch(NEW.played_at) IS NOT NULL
+         AND NEW.played_at_epoch IS NOT unixepoch(NEW.played_at)
+        BEGIN
+            UPDATE {table}
+            SET played_at_epoch = unixepoch(NEW.played_at)
+            WHERE id = NEW.id;
+        END
+    """)
+    await db.execute(f"""
+        CREATE TRIGGER trg_{table}_played_at_epoch_update
+        AFTER UPDATE OF played_at ON {table}
+        FOR EACH ROW
+        WHEN unixepoch(NEW.played_at) IS NOT NULL
+         AND NEW.played_at_epoch IS NOT unixepoch(NEW.played_at)
+        BEGIN
+            UPDATE {table}
+            SET played_at_epoch = unixepoch(NEW.played_at)
+            WHERE id = NEW.id;
+        END
+    """)
+
+
+async def _backfill_missing_played_at_epochs(db: aiosqlite.Connection) -> None:
+    """Backfill played_at_epoch for rows whose timestamps SQLite unixepoch() skips."""
+    from src.windows import _played_at_to_local_datetime, _utc_epoch, utc_instant
+
+    for table in ("play_history", "play_attempts"):
+        await _recreate_played_at_epoch_triggers_for_table(db, table)
+        async with db.execute(
+            f"SELECT id, played_at FROM {table} "
+            "WHERE played_at_epoch IS NULL AND played_at IS NOT NULL"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        updates: list[tuple[int, int]] = []
+        for row_id, played_at in rows:
+            if not isinstance(played_at, str):
+                continue
+            dt = _played_at_to_local_datetime(played_at, timezone.utc)
+            if dt is not None:
+                updates.append((_utc_epoch(utc_instant(dt)), int(row_id)))
+        if updates:
+            await db.executemany(
+                f"UPDATE {table} SET played_at_epoch = ? WHERE id = ?",
+                updates,
+            )
+
+
 async def init_db(db_path: str | None = None):
     """Initialize the schema and recover durable playback checkpoints."""
     path = _path(db_path)
@@ -470,6 +508,7 @@ async def init_db(db_path: str | None = None):
             )
         """)
         await _apply_migrations(db, path)
+        await _backfill_missing_played_at_epochs(db)
         await _recover_incomplete_sessions(db)
         await db.commit()
 

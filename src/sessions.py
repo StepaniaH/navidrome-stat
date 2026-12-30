@@ -278,8 +278,8 @@ class PlaybackSessionTracker:
         session: PlaybackSession,
         current_time: datetime,
     ) -> bool:
-        last_active = session.get("last_active_at") or session["last_seen_at"]
-        if (current_time - last_active).total_seconds() <= self.stale_threshold_sec:
+        last_seen = session.get("last_seen_at") or session["last_active_at"]
+        if (current_time - last_seen).total_seconds() <= self.stale_threshold_sec:
             return False
         session["duration_confidence"] = "lower_bound"
         return True
@@ -349,25 +349,34 @@ class PlaybackSessionTracker:
             return False, 0.0, 0.0
         if session.get("active_duration_sec", 0.0) < self.play_threshold_sec:
             return False, 0.0, 0.0
+        track_duration_sec = entry.duration_sec or session.get("track_duration_sec")
         min_drop_ms = max(self.play_threshold_sec * 1000, 30_000)
+        if track_duration_sec is not None and track_duration_sec > 0:
+            min_drop_ms = min(min_drop_ms, max(track_duration_sec * 500, 10_000))
         if previous_position - current_position < min_drop_ms:
             return False, 0.0, 0.0
-        if current_position > 25_000:
+        rate = self._playback_rate(entry)
+        if (current_position / rate) > 25_000:
             return False, 0.0, 0.0
-        track_duration_sec = entry.duration_sec or session.get("track_duration_sec")
         if (
             track_duration_sec is not None
-            and track_duration_sec >= 45
+            and track_duration_sec > 0
             and previous_position < track_duration_sec * 500
         ):
             return False, 0.0, 0.0
-        head_sec = min(current_position / 1000, wall_delta)
         remaining_before_wrap = (
             max(0.0, (track_duration_sec * 1000 - previous_position) / 1000)
-            if track_duration_sec
+            if track_duration_sec is not None and track_duration_sec > 0
             else 0.0
         )
-        tail_sec = min(remaining_before_wrap, max(0.0, wall_delta - current_position / 1000))
+        if track_duration_sec is not None and track_duration_sec > 0:
+            if (remaining_before_wrap + current_position / 1000) / rate > wall_delta + 15.0:
+                return False, 0.0, 0.0
+        head_sec = min((current_position / 1000) / rate, wall_delta)
+        tail_sec = min(
+            remaining_before_wrap / rate,
+            max(0.0, wall_delta - head_sec),
+        )
         return True, tail_sec, head_sec
 
     async def process_poll(self, entries, current_time: datetime) -> None:
@@ -435,13 +444,20 @@ class PlaybackSessionTracker:
                             session, entry, current_time
                         )
                         if wrapped:
+                            prev_duration = session["active_duration_sec"]
+                            prev_last_active = session["last_active_at"]
                             if tail_sec > 0:
-                                session["active_duration_sec"] += tail_sec
+                                session["active_duration_sec"] = prev_duration + tail_sec
                                 session["last_active_at"] = min(
                                     current_time,
-                                    session["last_active_at"] + timedelta(seconds=tail_sec),
+                                    prev_last_active + timedelta(seconds=tail_sec),
                                 )
-                            await self.finalize_session(player_id)
+                            try:
+                                await self.finalize_session(player_id)
+                            except Exception:
+                                session["active_duration_sec"] = prev_duration
+                                session["last_active_at"] = prev_last_active
+                                raise
                             new_session = self._session_from_entry(entry, current_time)
                             if head_sec > 0:
                                 new_session["active_duration_sec"] = head_sec

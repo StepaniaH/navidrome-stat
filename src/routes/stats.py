@@ -31,6 +31,7 @@ from src.database import (
     resolve_timezone,
 )
 from src.listening_history import decode_cursor, get_listening_history
+from src.schema import LEGACY_SOURCE_ID
 from src.schemas import (
     DAILY_DAYS_DEFAULT,
     DAILY_DAYS_MAX,
@@ -192,6 +193,26 @@ def _cover_art_response(
     return Response(content=data, media_type=content_type, headers=headers)
 
 
+async def _viewer_album_permitted(source_id: str, album: str, username: str) -> bool:
+    album_folded = album.strip().casefold()
+    for session in active_now_playing():
+        if (
+            (session.get("source_id") or LEGACY_SOURCE_ID) == source_id
+            and session.get("username") == username
+            and isinstance(session.get("album"), str)
+            and session["album"].strip().casefold() == album_folded
+        ):
+            return True
+    async with connect_db(config.DATABASE_PATH) as db:
+        async with db.execute(
+            "SELECT 1 FROM play_history "
+            "WHERE COALESCE(source_id, ?) = ? AND album = ? AND username = ? "
+            "LIMIT 1",
+            (LEGACY_SOURCE_ID, source_id, album.strip(), username),
+        ) as cursor:
+            return await cursor.fetchone() is not None
+
+
 @router.get("/api/coverart")
 async def api_cover_art(
     request: Request,
@@ -212,11 +233,23 @@ async def api_cover_art(
                 status_code=503,
                 detail="Stats temporarily unavailable",
             ) from exc
-        if access.username not in users:
+        in_live = any(
+            (s.get("source_id") or LEGACY_SOURCE_ID) == source_id
+            and s.get("username") == access.username
+            for s in active_now_playing()
+        )
+        if access.username not in users and not in_live:
             raise HTTPException(status_code=403, detail="Forbidden")
     result = await cover_art_service.load(source_id, id, size)
     if result is None and album and album.strip():
-        result = await cover_art_service.load_album(source_id, album.strip(), artist, size)
+        album_clean = album.strip()
+        if access.level == "viewer" and access.username is not None:
+            permitted = await _query_stats(
+                lambda: _viewer_album_permitted(source_id, album_clean, access.username)
+            )
+            if not permitted:
+                raise HTTPException(status_code=404, detail="Cover art not available")
+        result = await cover_art_service.load_album(source_id, album_clean, artist, size)
     if result is None:
         raise HTTPException(status_code=404, detail="Cover art not available")
     data, content_type = result
@@ -597,6 +630,7 @@ async def api_entity_detail(
         max_length=128,
     ),
     artist: str | None = Query(default=None, min_length=1, max_length=512),
+    album: str | None = Query(default=None, max_length=1024),
     days: int = Query(default=STATS_DAYS_DEFAULT, ge=0, le=STATS_DAYS_MAX),
     timezone: str = Query(default=TIMEZONE_DEFAULT),
     metric: str = Query(default=RANKING_METRIC_DEFAULT),
@@ -624,6 +658,7 @@ async def api_entity_detail(
             entity_id=entity_id,
             source_id=entity_source_id,
             artist=artist,
+            album=album,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -706,6 +741,7 @@ async def api_now_playing(
                     username=session.get("username"),
                     title=session.get("title"),
                     artist=session.get("artist"),
+                    album=session.get("album"),
                     client_name=session.get("client_name"),
                     seconds_elapsed=seconds_elapsed,
                     source_name=session.get("source_name"),
@@ -747,7 +783,7 @@ async def api_playback_history(
 
 @router.get("/api/stats/review", response_model=ReviewResponse)
 async def api_review(
-    year: int = Query(default=0, ge=0, le=9999),
+    year: int | None = Query(default=None, ge=1970, le=2075),
     month: int | None = Query(default=None, ge=1, le=12),
     timezone: str = Query(default=TIMEZONE_DEFAULT),
     metric: str = Query(default=RANKING_METRIC_DEFAULT),
@@ -756,14 +792,8 @@ async def api_review(
     artist_mode: Literal["combined", "separate"] = Query(default="combined"),
 ):
     """Return a calendar-year or calendar-month listening review."""
-    from datetime import datetime
-
     tz = _validate_stats_timezone(timezone)
     m = _validate_ranking_metric(metric)
-    if year == 0:
-        year = datetime.now(resolve_timezone(tz)).year
-    if not 1970 <= year <= 2075:
-        raise HTTPException(status_code=422, detail="year must be between 1970 and 2075")
     return await _query_stats(
         lambda: stats_service.review(
             year=year,

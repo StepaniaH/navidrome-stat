@@ -19,8 +19,12 @@ from src.stats_queries import (
     get_top_tracks,
     get_transcoding_stats,
 )
+from src.stats_query_common import scope_predicate
 from src.stats_query_entities import EntityIdentity, get_entity_detail
-from src.stats_query_overview import compute_top5_artist_share_pct
+from src.stats_query_overview import (
+    compute_separate_top5_artist_share_pct,
+    compute_top5_artist_share_pct,
+)
 from src.stats_query_relations import RelationDimension, get_data_relations
 from src.stats_query_timeline import empty_client_hourly
 from src.stats_scope import StatsScope
@@ -59,7 +63,7 @@ class StatsReadRepository:
 
         query_scope = scope.query_kwargs()
         path = self._path()
-        async with read_snapshot(path):
+        async with read_snapshot(path) as db:
             summary = await self._timed(
                 "summary",
                 get_summary(db_path=path, artist_mode=scope.artist_mode, **query_scope),
@@ -118,13 +122,24 @@ class StatsReadRepository:
                     **query_scope,
                 ),
             )
-
-        summary["top5_artist_share_pct"] = compute_top5_artist_share_pct(
-            top_artists,
-            total_plays=int(summary.get("total_plays") or 0),
-            total_listen_sec=int(summary.get("total_listen_sec") or 0),
-            metric=scope.metric,
-        )
+            if scope.artist_mode == "separate" and top_artists:
+                pred, params = scope_predicate(scope)
+                summary["top5_artist_share_pct"] = await compute_separate_top5_artist_share_pct(
+                    db,
+                    pred,
+                    params,
+                    top_artists,
+                    total_plays=int(summary.get("total_plays") or 0),
+                    total_listen_sec=int(summary.get("total_listen_sec") or 0),
+                    metric=scope.metric,
+                )
+            else:
+                summary["top5_artist_share_pct"] = compute_top5_artist_share_pct(
+                    top_artists,
+                    total_plays=int(summary.get("total_plays") or 0),
+                    total_listen_sec=int(summary.get("total_listen_sec") or 0),
+                    metric=scope.metric,
+                )
         return {
             "summary": summary,
             "players": players,

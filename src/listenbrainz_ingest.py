@@ -69,9 +69,40 @@ class ListenBrainzPlayingNowStore:
             while len(self._entries) > self._max_entries:
                 self._entries.popitem(last=False)
 
-    def clear(self, source_id: str, username: str) -> None:
+    def clear(
+        self,
+        source_id: str,
+        username: str,
+        *,
+        title: str | None = None,
+        artist: str | None = None,
+        played_at: datetime | None = None,
+    ) -> None:
+        key = (source_id, username)
         with self._lock:
-            self._entries.pop((source_id, username), None)
+            existing = self._entries.get(key)
+            if existing is None:
+                return
+            if title is None and artist is None and played_at is None:
+                self._entries.pop(key, None)
+                return
+            _expires, current = existing
+            same_track = (
+                title is not None
+                and artist is not None
+                and str(current.get("title") or "").strip().casefold() == title.strip().casefold()
+                and str(current.get("artist") or "").strip().casefold() == artist.strip().casefold()
+            )
+            if same_track:
+                self._entries.pop(key, None)
+                return
+            stored_at = current.get("first_seen_at")
+            if (
+                played_at is not None
+                and isinstance(stored_at, datetime)
+                and stored_at <= played_at
+            ):
+                self._entries.pop(key, None)
 
     def clear_user(self, username: str) -> None:
         with self._lock:
@@ -234,7 +265,7 @@ def _event_key(
         (
             "listenbrainz-v1",
             config.source_id,
-            username.casefold(),
+            username,
             str(listened_at),
             artist.casefold(),
             title.casefold(),

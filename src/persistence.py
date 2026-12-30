@@ -78,16 +78,32 @@ async def save_play_session(session: dict, db_path: str | None = None):
                     played_at=CASE
                         WHEN play_history.played_at IS NULL THEN excluded.played_at
                         WHEN excluded.played_at IS NULL THEN play_history.played_at
-                        WHEN julianday(excluded.played_at)
-                            >= julianday(play_history.played_at)
+                        WHEN julianday(excluded.played_at) IS NOT NULL
+                            AND julianday(play_history.played_at) IS NOT NULL
+                            AND julianday(excluded.played_at)
+                                >= julianday(play_history.played_at)
+                            THEN excluded.played_at
+                        WHEN (julianday(excluded.played_at) IS NULL
+                              OR julianday(play_history.played_at) IS NULL)
+                            AND excluded.played_at_epoch IS NOT NULL
+                            AND (play_history.played_at_epoch IS NULL
+                                 OR excluded.played_at_epoch >= play_history.played_at_epoch)
                             THEN excluded.played_at
                         ELSE play_history.played_at
                     END,
                     played_at_epoch=CASE
                         WHEN play_history.played_at IS NULL THEN excluded.played_at_epoch
                         WHEN excluded.played_at IS NULL THEN play_history.played_at_epoch
-                        WHEN julianday(excluded.played_at)
-                            >= julianday(play_history.played_at)
+                        WHEN julianday(excluded.played_at) IS NOT NULL
+                            AND julianday(play_history.played_at) IS NOT NULL
+                            AND julianday(excluded.played_at)
+                                >= julianday(play_history.played_at)
+                            THEN excluded.played_at_epoch
+                        WHEN (julianday(excluded.played_at) IS NULL
+                              OR julianday(play_history.played_at) IS NULL)
+                            AND excluded.played_at_epoch IS NOT NULL
+                            AND (play_history.played_at_epoch IS NULL
+                                 OR excluded.played_at_epoch >= play_history.played_at_epoch)
                             THEN excluded.played_at_epoch
                         ELSE play_history.played_at_epoch
                     END,

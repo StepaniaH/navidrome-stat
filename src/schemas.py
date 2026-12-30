@@ -152,6 +152,8 @@ class TopArtistItem(BaseModel):
     total_listen_sec: Optional[int] = None
     value: Optional[int] = None
     artist_id: Optional[str] = None
+    cover_art_id: Optional[str] = None
+    source_id: Optional[str] = None
     unique_tracks: Optional[int] = None
 
 
@@ -498,6 +500,7 @@ class NowPlayingItem(BaseModel):
     username: Optional[str] = None
     title: Optional[str] = None
     artist: Optional[str] = None
+    album: Optional[str] = None
     client_name: Optional[str] = None
     seconds_elapsed: int
     source_name: Optional[str] = None
@@ -735,6 +738,7 @@ class ReviewTopItem(BaseModel):
     album: Optional[str] = None
     artist_id: Optional[str] = None
     previous_count: Optional[int] = None
+    previous_listen_sec: Optional[int] = None
     name: Optional[str] = None
     count: int
     total_listen_sec: Optional[int] = None
@@ -757,6 +761,8 @@ class ReviewMonthlyLeader(BaseModel):
     month: str
     artist: str
     artist_id: Optional[str] = None
+    cover_art_id: Optional[str] = None
+    source_id: Optional[str] = None
     count: int
     total_listen_sec: int = 0
     month_total_plays: int = 0
@@ -788,6 +794,7 @@ class ReviewResponse(BaseModel):
     month: Optional[int] = None
     metric: Literal["plays", "listen_time"] = "plays"
     available_years: list[int] = Field(default_factory=list)
+    recorded_years: list[int] = Field(default_factory=list)
     period_start: Optional[str] = None
     period_end: Optional[str] = None
     timezone: str = TIMEZONE_DEFAULT

@@ -38,6 +38,7 @@ class EntityIdentity:
     entity_id: str | None = None
     source_id: str | None = None
     artist: str | None = None
+    album: str | None = None
 
     @classmethod
     def create(
@@ -48,6 +49,7 @@ class EntityIdentity:
         entity_id: str | None = None,
         source_id: str | None = None,
         artist: str | None = None,
+        album: str | None = None,
     ) -> EntityIdentity:
         if entity_type not in ("artist", "album", "client", "track"):
             raise ValueError("entity_type must be one of: artist, album, client, track")
@@ -59,12 +61,14 @@ class EntityIdentity:
             entity_id = None
             source_id = None
             artist = None
+            album = None
         return cls(
             entity_type=entity_type,
             name=name,
             entity_id=entity_id or None,
             source_id=source_id or None,
             artist=artist or None,
+            album=album,
         )
 
 
@@ -89,18 +93,24 @@ def _entity_predicate(identity: EntityIdentity) -> tuple[str, list]:
             if identity.artist:
                 predicates.append("COALESCE(artist, '') = ?")
                 params.append(identity.artist)
+            if identity.album is not None:
+                predicates.append("COALESCE(album, '') = ?")
+                params.append(identity.album)
         return " AND ".join(predicates), params
 
-    predicates = ["album = ?"]
-    params = [identity.name]
+    predicates = []
+    params = []
     if identity.source_id:
         predicates.append("COALESCE(source_id, ?) = ?")
         params.extend([LEGACY_SOURCE_ID, identity.source_id])
     if identity.entity_id:
         predicates.append("NULLIF(album_id, '') = ?")
         params.append(identity.entity_id)
+        predicates.append("album IS NOT NULL AND album != ''")
     else:
         predicates.append("NULLIF(album_id, '') IS NULL")
+        predicates.append("album = ?")
+        params.append(identity.name)
         predicates.append("COALESCE(artist, '') = ?")
         params.append(identity.artist or "")
     return " AND ".join(predicates), params
@@ -114,9 +124,9 @@ def _track_key(row: aiosqlite.Row) -> tuple:
     return (
         source_id,
         "legacy",
-        row["title"],
-        row["artist"],
-        row["album"],
+        row["title"] or "",
+        row["artist"] or "",
+        row["album"] or "",
     )
 
 
@@ -325,6 +335,9 @@ async def _track_rank(
         if identity.artist:
             target_predicates.append("COALESCE(artist, '') = ?")
             target_params.append(identity.artist)
+        if identity.album is not None:
+            target_predicates.append("COALESCE(album, '') = ?")
+            target_params.append(identity.album)
     target_where = " AND ".join(target_predicates) or "1=1"
     async with db.execute(
         f"""
@@ -334,6 +347,7 @@ async def _track_rank(
                 played_at_epoch,
                 COALESCE(NULLIF(title, ''), NULLIF(track_id, ''), '-') AS title,
                 artist,
+                album,
                 NULLIF(track_id, '') AS track_id,
                 COALESCE(source_id, ?) AS normalized_source_id,
                 CASE
@@ -368,6 +382,7 @@ async def _track_rank(
             SELECT
                 track_rows.title,
                 track_rows.artist,
+                track_rows.album,
                 track_rows.track_id,
                 latest.normalized_source_id AS source_id,
                 latest.play_count,
@@ -421,14 +436,15 @@ async def get_entity_detail(
     tz = resolve_timezone(scope.timezone_name)
     scope_pred, scope_params = scope_predicate(scope)
     entity_pred, entity_params = _entity_predicate(identity)
-    if identity.entity_type == "artist" and scope.artist_mode == "separate":
+    use_separate_artist_match = (
+        identity.entity_type == "artist" and scope.artist_mode == "separate"
+    )
+    if use_separate_artist_match:
         entity_pred = """EXISTS (
             SELECT 1 FROM json_each(artist_credits(artist, artists, artist_id)) AS credit
             WHERE json_extract(credit.value, '$.name') = ?
         )"""
         entity_params = [identity.name]
-    where = f"({scope_pred}) AND ({entity_pred})"
-    params = [*scope_params, *entity_params]
 
     total_plays = 0
     total_listen_sec = 0
@@ -443,8 +459,17 @@ async def get_entity_detail(
     recent_plays: list[dict] = []
     duration_qualities: set[DurationQuality] = set()
 
-    async with connect_db(path) as db:
-        db.row_factory = aiosqlite.Row
+    async def _scan_rows(
+        db: aiosqlite.Connection,
+        active_entity_pred: str,
+        active_entity_params: list,
+        *,
+        separate_credit_lookup: bool,
+    ) -> None:
+        nonlocal total_plays, total_listen_sec, first_played_at, last_played_at
+        nonlocal resolved_entity_id, resolved_artist, resolved_album, resolved_album_id
+        where = f"({scope_pred}) AND ({active_entity_pred})"
+        params = [*scope_params, *active_entity_params]
         async with db.execute(
             f"""
             SELECT
@@ -489,7 +514,7 @@ async def get_entity_detail(
                     candidate = row[
                         "artist_id" if identity.entity_type == "artist" else "album_id"
                     ]
-                    if identity.entity_type == "artist" and scope.artist_mode == "separate":
+                    if separate_credit_lookup:
                         candidate = next((
                             credit["id"] for credit in json.loads(
                                 artist_credits(row["artist"], row["artists"], row["artist_id"])
@@ -553,6 +578,24 @@ async def get_entity_detail(
                 track["play_count"] += 1
                 track["total_listen_sec"] += duration
                 track["_duration_qualities"].add(duration_quality)
+
+    async with connect_db(path) as db:
+        db.row_factory = aiosqlite.Row
+        await _scan_rows(
+            db,
+            entity_pred,
+            entity_params,
+            separate_credit_lookup=use_separate_artist_match,
+        )
+        if total_plays == 0 and use_separate_artist_match:
+            # Combined credit labels clicked from history/now-playing fall back
+            # to exact combined artist matching when no split credit matches.
+            await _scan_rows(
+                db,
+                "artist = ?",
+                [identity.name],
+                separate_credit_lookup=False,
+            )
 
         current_rank = await _entity_rank(db, scope, identity, previous=False)
         comparison_available = bool(

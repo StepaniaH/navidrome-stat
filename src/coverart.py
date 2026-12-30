@@ -164,8 +164,7 @@ class CoverArtService:
                     credentials = await credentials_for_source("legacy")
                 if credentials is None:
                     servers = await list_servers(include_secrets=True)
-                    enabled_servers = [s for s in servers if s.get("enabled", True)]
-                    candidates = enabled_servers if enabled_servers else servers
+                    candidates = [s for s in servers if s.get("enabled", True)]
                     if len(candidates) == 1:
                         server = candidates[0]
                         if all(

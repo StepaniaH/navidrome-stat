@@ -20,7 +20,9 @@ from src.viewer_tokens import (
 SESSION_COOKIE_NAME = "stats_session"
 SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 30
 _LOGIN_KEY_SALT = secrets.token_bytes(32)
+_PROCESS_COOKIE_SECRET = secrets.token_hex(32)
 AccessLevel = Literal["admin", "viewer"]
+AuthMethod = Literal["none", "bearer", "cookie"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +33,7 @@ class AccessContext:
     source_id: str | None = None
     username: str | None = None
     token_id: str | None = None
+    auth_method: AuthMethod = "none"
 
 
 _current_access: ContextVar[AccessContext | None] = ContextVar(
@@ -102,9 +105,27 @@ def _constant_time_equal(presented: str, expected: str) -> bool:
     return hmac.compare_digest(presented.encode("utf-8"), expected.encode("utf-8"))
 
 
+def _viewer_cookie_signing_secret(token_hash: str) -> str:
+    """Bind managed viewer cookies to a server-side secret not present in DB backups."""
+    server_secret = get_stats_api_token() or _PROCESS_COOKIE_SECRET
+    return hmac.new(
+        server_secret.encode("utf-8"),
+        f"vt-cookie|{token_hash}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
 def _sign_v2_cookie(signing_secret: str, kind: str, exp_unix: int, generation: int) -> str:
     payload = f"v2|{kind}|{exp_unix}|{generation}".encode("utf-8")
     return hmac.new(signing_secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+
+
+def _has_bearer_authorization_header(request: Request) -> bool:
+    auth_header = request.headers.get("Authorization")
+    if not auth_header:
+        return False
+    scheme, separator, remainder = auth_header.partition(" ")
+    return scheme.lower() == "bearer" and (separator == " " or not remainder)
 
 
 def _presented_bearer_token(request: Request) -> Optional[str]:
@@ -176,7 +197,7 @@ def _verify_session_cookie(
             return None
         expected = _sign_v2_cookie(admin_token, kind, exp_unix, cookie_generation)
         if _constant_time_equal(presented_sig, expected):
-            return AccessContext(level="admin")
+            return AccessContext(level="admin", auth_method="cookie")
         return None
 
     if kind == "env_viewer":
@@ -189,6 +210,7 @@ def _verify_session_cookie(
                 level="viewer",
                 source_id=source_id,
                 username=username,
+                auth_method="cookie",
             )
         return None
 
@@ -197,13 +219,19 @@ def _verify_session_cookie(
         matched = next((item for item in managed_tokens if item.id == token_id), None)
         if matched is None:
             return None
-        expected = _sign_v2_cookie(matched.token_hash, kind, exp_unix, cookie_generation)
+        expected = _sign_v2_cookie(
+            _viewer_cookie_signing_secret(matched.token_hash),
+            kind,
+            exp_unix,
+            cookie_generation,
+        )
         if _constant_time_equal(presented_sig, expected):
             return AccessContext(
                 level="viewer",
                 source_id=matched.source_id,
                 username=matched.username,
                 token_id=matched.id,
+                auth_method="cookie",
             )
         return None
 
@@ -219,20 +247,29 @@ def authorization_context(request: Request) -> AccessContext | None:
     if admin_token is None and viewer_token is None and not managed_tokens:
         return AccessContext(level="admin")
 
-    presented = _presented_bearer_token(request)
-    if presented is not None:
-        if admin_token is not None and _constant_time_equal(presented, admin_token):
-            return AccessContext(level="admin")
-        if viewer_token is not None and _constant_time_equal(presented, viewer_token):
-            source_id, username = read_only_access_scope()
-            return AccessContext(
-                level="viewer",
-                source_id=source_id,
-                username=username,
-            )
-        managed_access = _match_managed_token(presented, managed_tokens)
-        if managed_access is not None:
-            return managed_access
+    if _has_bearer_authorization_header(request):
+        presented = _presented_bearer_token(request)
+        if presented is not None:
+            if admin_token is not None and _constant_time_equal(presented, admin_token):
+                return AccessContext(level="admin", auth_method="bearer")
+            if viewer_token is not None and _constant_time_equal(presented, viewer_token):
+                source_id, username = read_only_access_scope()
+                return AccessContext(
+                    level="viewer",
+                    source_id=source_id,
+                    username=username,
+                    auth_method="bearer",
+                )
+            managed_access = _match_managed_token(presented, managed_tokens)
+            if managed_access is not None:
+                return AccessContext(
+                    level=managed_access.level,
+                    source_id=managed_access.source_id,
+                    username=managed_access.username,
+                    token_id=managed_access.token_id,
+                    auth_method="bearer",
+                )
+        return None
 
     cookie = request.cookies.get(SESSION_COOKIE_NAME)
     if cookie:
@@ -287,7 +324,7 @@ def session_cookie_value(
         if matched is None:
             raise RuntimeError("Session cookie requires an existing managed viewer token")
         kind = f"vt:{matched.id}"
-        signing_secret = matched.token_hash
+        signing_secret = _viewer_cookie_signing_secret(matched.token_hash)
     elif level == "admin":
         token = get_stats_api_token()
         if token is None:

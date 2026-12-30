@@ -214,6 +214,8 @@ def test_top_artists_listen_time_respects_timezone_window(db_path):
             "total_listen_sec": 600,
             "value": 600,
             "artist_id": None,
+            "cover_art_id": None,
+            "source_id": "legacy",
             "unique_tracks": 1,
         }
     ]

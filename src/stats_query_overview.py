@@ -19,6 +19,7 @@ from src.windows import (
     _source_predicate,
     _username_predicate,
     _window_predicate,
+    bucket_straddles_offset_transition,
     resolve_timezone,
 )
 
@@ -304,6 +305,51 @@ def compute_top5_artist_share_pct(
     return min(100.0, round(top5 / total_plays * 100, 1))
 
 
+async def compute_separate_top5_artist_share_pct(
+    db: aiosqlite.Connection,
+    predicate: str,
+    params: list,
+    top_artists: list[dict],
+    *,
+    total_plays: int,
+    total_listen_sec: int = 0,
+    metric: str = "plays",
+) -> float | None:
+    """Deduplicate collaborations when computing Top-5 share in separate artist mode."""
+    names = [
+        str(row.get("artist") or row.get("name") or "")
+        for row in top_artists[:5]
+        if row.get("artist") or row.get("name")
+    ]
+    if not names:
+        return compute_top5_artist_share_pct(
+            top_artists,
+            total_plays=total_plays,
+            total_listen_sec=total_listen_sec,
+            metric=metric,
+        )
+    denom = total_listen_sec if metric == "listen_time" else total_plays
+    if denom <= 0:
+        return None
+    placeholders = ",".join("?" for _ in names)
+    async with db.execute(
+        f"""
+        SELECT COUNT(*), COALESCE(SUM(listen_duration_sec), 0)
+        FROM play_history
+        WHERE ({predicate})
+          AND EXISTS (
+              SELECT 1
+              FROM json_each(artist_credits(artist, artists, artist_id)) AS credit
+              WHERE json_extract(credit.value, '$.name') IN ({placeholders})
+          )
+        """,
+        [*params, *names],
+    ) as cursor:
+        row = await cursor.fetchone()
+    num = int(row[1] or 0) if metric == "listen_time" else int(row[0] or 0)
+    return min(100.0, round(num / denom * 100, 1))
+
+
 async def count_unique_artists(
     db: aiosqlite.Connection,
     predicate: str,
@@ -489,7 +535,11 @@ async def get_summary(
                 COALESCE(SUM(listen_duration_sec), 0) AS total_listen_sec,
                 COUNT(DISTINCT (
                     COALESCE(source_id, 'legacy') || char(31) ||
-                    COALESCE(track_id, '')
+                    CASE
+                        WHEN track_id IS NOT NULL AND track_id != '' THEN 'id:' || track_id
+                        ELSE 'legacy:' || COALESCE(title, '') || char(31)
+                             || COALESCE(artist, '') || char(31) || COALESCE(album, '')
+                    END
                 )) AS unique_tracks,
                 COUNT(DISTINCT client_name) AS client_count,
                 COALESCE(SUM(CASE WHEN is_transcoding = 0 THEN 1 ELSE 0 END), 0) AS direct_plays,
@@ -569,6 +619,7 @@ async def get_summary(
 
         epoch_bucket_900 = "played_at_epoch - ((played_at_epoch % 900 + 900) % 900)"
         tz_obj = timezone.utc if getattr(tz, "key", None) == "UTC" else tz
+        straddling_buckets: set[int] = set()
         async with db.execute(
             f"""
             SELECT {epoch_bucket_900} AS bucket_epoch, NULL AS played_at
@@ -584,16 +635,35 @@ async def get_summary(
         ) as cursor:
             async for bucket_row in cursor:
                 if bucket_row[0] is not None:
+                    ep = int(bucket_row[0])
+                    if bucket_straddles_offset_transition(ep, 900, tz_obj):
+                        straddling_buckets.add(ep)
+                        continue
                     try:
-                        local_dates.add(
-                            datetime.fromtimestamp(int(bucket_row[0]), tz_obj).date()
-                        )
+                        local_dates.add(datetime.fromtimestamp(ep, tz_obj).date())
                     except (OSError, OverflowError, ValueError):
                         continue
                 elif bucket_row[1] is not None:
                     parsed_date = _played_at_to_local_date(bucket_row[1], tz)
                     if parsed_date is not None:
                         local_dates.add(parsed_date)
+
+        for ep in sorted(straddling_buckets):
+            async with db.execute(
+                f"""
+                SELECT DISTINCT played_at_epoch
+                FROM play_history
+                WHERE ({cur_pred})
+                  AND played_at_epoch >= ?
+                  AND played_at_epoch < ?
+                """,
+                [*cur_params, ep, ep + 900],
+            ) as cursor:
+                for (exact_ep,) in await cursor.fetchall():
+                    try:
+                        local_dates.add(datetime.fromtimestamp(int(exact_ep), tz_obj).date())
+                    except (OSError, OverflowError, ValueError):
+                        continue
 
         duration_count = total_plays - duration_quality_counts["unknown"]
         duration_coverage_pct = (

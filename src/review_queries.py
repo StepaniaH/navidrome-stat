@@ -23,6 +23,7 @@ from src.schema import LEGACY_SOURCE_ID
 from src.sqlite import connect_db, read_snapshot
 from src.stats_queries import get_top_albums, get_top_artists, get_top_tracks
 from src.stats_query_overview import (
+    compute_separate_top5_artist_share_pct,
     compute_top5_artist_share_pct,
     count_short_plays,
     count_unique_albums,
@@ -32,7 +33,10 @@ from src.stats_query_rankings import (
     _ALBUM_UNIQUE_TRACKS_SQL,
     _ARTIST_UNIQUE_TRACKS_SQL,
     _album_match_sql,
+    _artist_provenance_expr,
+    _artist_provenance_sql,
     _source_match_sql,
+    _unpack_artist_provenance,
 )
 from src.stats_read_repository import QUERY_BUDGET_SECONDS
 from src.windows import (
@@ -43,6 +47,7 @@ from src.windows import (
     _username_predicate,
     _utc_epoch,
     _window_predicate,
+    bucket_straddles_offset_transition,
     resolve_timezone,
     whole_hour_bucket_seconds,
 )
@@ -59,16 +64,21 @@ def _path(db_path: str | None = None) -> str:
     return config.DATABASE_PATH if db_path is None else db_path
 
 
-async def _available_years(
+def current_review_year(timezone_name: str = TIMEZONE_DEFAULT) -> int:
+    """Return the current local calendar year clamped to supported review bounds."""
+    tz = resolve_timezone(timezone_name)
+    return max(1970, min(2075, datetime.now(tz).year))
+
+
+async def _recorded_years(
     db: aiosqlite.Connection,
     identity_pred: str,
     identity_params: list,
     *,
     tz,
-    requested_year: int,
 ) -> list[int]:
-    """Return distinct local calendar years present in history, sorted descending."""
-    years: set[int] = {requested_year, datetime.now(tz).year}
+    """Return distinct local calendar years with >= 1 play in scoped history, descending."""
+    years: set[int] = set()
     tz_obj = timezone.utc if getattr(tz, "key", None) == "UTC" else tz
     async with db.execute(
         f"""
@@ -152,15 +162,15 @@ async def _scan_review_albums(
 
     async with db.execute(
         f"""
-        SELECT source_id, album_id, album, artist,
+        SELECT COALESCE(source_id, ?), COALESCE(album_id, ''), album, COALESCE(artist, ''),
                COUNT(*) AS play_count,
                MAX(played_at_epoch) AS latest_played_at_epoch,
                album_run_candidate(played_at_epoch) AS has_run_candidate
         FROM play_history INDEXED BY idx_play_history_source_album_id_epoch
         WHERE album IS NOT NULL AND album != '' AND ({pred})
-        GROUP BY source_id, album_id, album, artist
+        GROUP BY COALESCE(source_id, ?), COALESCE(album_id, ''), album, COALESCE(artist, '')
         """,
-        params,
+        [LEGACY_SOURCE_ID, *params, LEGACY_SOURCE_ID],
     ) as cursor:
         raw_rows = await cursor.fetchall()
 
@@ -469,14 +479,17 @@ async def _yearly_monthly_leaders_and_unique_artists(
             seek_params = []
 
         top10_details: dict[str, tuple] = {}
-        winner_month_listen: dict[tuple[int, str], tuple[str | None, int]] = {}
+        winner_month_meta: dict[tuple[int, str], tuple[str | None, str | None, str | None, int]] = {}
         if top10_names:
             placeholders = ",".join("?" for _ in top10_names)
             top10_won_indices = [
                 i for i, (name, _) in winners_by_idx.items() if name in top10_name_set
             ]
             listen_cols_sql = ""
-            listen_bound_params: list[int] = []
+            listen_bound_params: list = []
+            prov_cols_sql = ""
+            prov_bound_params: list = []
+            prov_expr = _artist_provenance_expr("artist_id")
             if top10_won_indices:
                 listen_cols_sql = ", " + ", ".join(
                     "COALESCE(SUM(CASE WHEN played_at_epoch >= ? AND played_at_epoch < ? "
@@ -488,21 +501,43 @@ async def _yearly_monthly_leaders_and_unique_artists(
                     for idx in top10_won_indices
                     for val in (month_bounds[idx][1], month_bounds[idx][2])
                 ]
+                prov_cols_sql = ", " + ", ".join(
+                    f"MAX(CASE WHEN played_at_epoch >= ? AND played_at_epoch < ? "
+                    f"THEN {prov_expr} END)"
+                    for _ in top10_won_indices
+                )
+                prov_bound_params = [
+                    val
+                    for idx in top10_won_indices
+                    for val in (
+                        month_bounds[idx][1],
+                        month_bounds[idx][2],
+                        LEGACY_SOURCE_ID,
+                        LEGACY_SOURCE_ID,
+                        LEGACY_SOURCE_ID,
+                    )
+                ]
+            won_count = len(top10_won_indices)
             async with db.execute(
                 f"""
                 SELECT
                     artist,
-                    MAX(NULLIF(artist_id, '')),
+                    {_artist_provenance_sql("artist_id")},
                     COALESCE(SUM(listen_duration_sec), 0),
                     {_ARTIST_UNIQUE_TRACKS_SQL}
                     {listen_cols_sql}
+                    {prov_cols_sql}
                 FROM play_history
                 WHERE {seek_sql}artist IN ({placeholders}) AND ({pred})
                 GROUP BY artist
                 """,
                 [
                     LEGACY_SOURCE_ID,
+                    LEGACY_SOURCE_ID,
+                    LEGACY_SOURCE_ID,
+                    LEGACY_SOURCE_ID,
                     *listen_bound_params,
+                    *prov_bound_params,
                     *seek_params,
                     *top10_names,
                     *params,
@@ -512,30 +547,49 @@ async def _yearly_monthly_leaders_and_unique_artists(
                     top10_details[row[0]] = row
                     for pos, idx in enumerate(top10_won_indices):
                         if winners_by_idx[idx][0] == row[0]:
-                            winner_month_listen[(idx, row[0])] = (
-                                row[1],
+                            m_art_id, m_cover_id, m_src_id = _unpack_artist_provenance(
+                                row[4 + won_count + pos]
+                            )
+                            winner_month_meta[(idx, row[0])] = (
+                                m_art_id,
+                                m_cover_id,
+                                m_src_id,
                                 int(row[4 + pos] or 0),
                             )
 
         for idx, (name, _) in winners_by_idx.items():
-            if (idx, name) in winner_month_listen:
+            if (idx, name) in winner_month_meta:
                 continue
             _, s_ep, e_ep = month_bounds[idx]
             async with db.execute(
                 f"""
                 SELECT
-                    MAX(NULLIF(artist_id, '')),
+                    {_artist_provenance_sql("artist_id")},
                     COALESCE(SUM(listen_duration_sec), 0)
                 FROM play_history
                 WHERE {seek_sql}artist = ?
                   AND played_at_epoch >= ? AND played_at_epoch < ?
                   AND ({pred})
                 """,
-                [*seek_params, name, s_ep, e_ep, *params],
+                [
+                    LEGACY_SOURCE_ID,
+                    LEGACY_SOURCE_ID,
+                    LEGACY_SOURCE_ID,
+                    *seek_params,
+                    name,
+                    s_ep,
+                    e_ep,
+                    *params,
+                ],
             ) as cursor:
                 mrow = await cursor.fetchone()
-            winner_month_listen[(idx, name)] = (
-                mrow[0] if mrow else None,
+            m_art_id, m_cover_id, m_src_id = _unpack_artist_provenance(
+                mrow[0] if mrow else None
+            )
+            winner_month_meta[(idx, name)] = (
+                m_art_id,
+                m_cover_id,
+                m_src_id,
                 int(mrow[1] or 0) if mrow else 0,
             )
 
@@ -545,7 +599,9 @@ async def _yearly_monthly_leaders_and_unique_artists(
             if winner is None:
                 continue
             name, cnt = winner
-            artist_id, listen_sec = winner_month_listen.get((i, name), (None, 0))
+            artist_id, cover_art_id, resolved_src, listen_sec = winner_month_meta.get(
+                (i, name), (None, None, None, 0)
+            )
             m_plays = monthly_counts[m - 1]
             m_listen = monthly_listen_sec[m - 1]
             share_pct = min(100.0, round(cnt / m_plays * 100, 1)) if m_plays > 0 else 0.0
@@ -554,6 +610,8 @@ async def _yearly_monthly_leaders_and_unique_artists(
                     "month": f"{year:04d}-{m:02d}",
                     "artist": name,
                     "artist_id": artist_id,
+                    "cover_art_id": cover_art_id,
+                    "source_id": resolved_src,
                     "count": cnt,
                     "total_listen_sec": listen_sec,
                     "month_total_plays": m_plays,
@@ -564,10 +622,15 @@ async def _yearly_monthly_leaders_and_unique_artists(
         top_artists = []
         for name, cnt in top10_artists:
             detail = top10_details.get(name)
+            art_id, cover_id, resolved_src = _unpack_artist_provenance(
+                detail[1] if detail else None
+            )
             top_artists.append({
                 "artist": name,
                 "name": name,
-                "artist_id": detail[1] if detail else None,
+                "artist_id": art_id,
+                "cover_art_id": cover_id,
+                "source_id": resolved_src,
                 "count": cnt,
                 "total_listen_sec": int(detail[2] or 0) if detail else 0,
                 "value": cnt,
@@ -577,6 +640,7 @@ async def _yearly_monthly_leaders_and_unique_artists(
 
     # General single-pass path for listen_time, username filter, separate credits, or null epochs.
     source, name_column, id_column = artist_query_source(artist_mode)
+    prov_expr = _artist_provenance_expr(id_column)
     count_cols = ", ".join(
         "SUM(CASE WHEN played_at_epoch >= ? AND played_at_epoch < ? THEN 1 ELSE 0 END)"
         for _ in month_bounds
@@ -586,43 +650,52 @@ async def _yearly_monthly_leaders_and_unique_artists(
         "THEN listen_duration_sec ELSE 0 END), 0)"
         for _ in month_bounds
     )
+    prov_cols = ", ".join(
+        f"MAX(CASE WHEN played_at_epoch >= ? AND played_at_epoch < ? THEN {prov_expr} END)"
+        for _ in month_bounds
+    )
     bound_params = [val for _, s_ep, e_ep in month_bounds for val in (s_ep, e_ep)]
+    prov_bound_params = [
+        val
+        for _, s_ep, e_ep in month_bounds
+        for val in (s_ep, e_ep, LEGACY_SOURCE_ID, LEGACY_SOURCE_ID, LEGACY_SOURCE_ID)
+    ]
     async with db.execute(
         f"""
         SELECT
             {name_column} AS name,
-            MAX(NULLIF({id_column}, '')) AS artist_id,
             {count_cols},
-            {listen_cols}
+            {listen_cols},
+            {prov_cols}
         FROM {source}
         WHERE {name_column} IS NOT NULL AND {name_column} != '' AND ({pred})
         GROUP BY {name_column}
         """,
-        [*bound_params, *bound_params, *params],
+        [*bound_params, *bound_params, *prov_bound_params, *params],
     ) as cursor:
         rows = await cursor.fetchall()
 
     month_count = len(month_bounds)
-    artist_data: dict[str, tuple[str | None, list[int], list[int]]] = {}
+    artist_data: dict[str, tuple[list[int], list[int], list[str | None]]] = {}
     for row in rows:
         name = row[0]
-        artist_id = row[1]
-        counts = [int(row[2 + i] or 0) for i in range(month_count)]
-        listens = [int(row[2 + month_count + i] or 0) for i in range(month_count)]
-        artist_data[name] = (artist_id, counts, listens)
+        counts = [int(row[1 + i] or 0) for i in range(month_count)]
+        listens = [int(row[1 + month_count + i] or 0) for i in range(month_count)]
+        provs = [row[1 + 2 * month_count + i] for i in range(month_count)]
+        artist_data[name] = (counts, listens, provs)
 
     if saw_null_epoch:
         month_to_idx = {m: idx for idx, (m, _, _) in enumerate(month_bounds)}
         async with db.execute(
             f"""
-            SELECT {name_column}, NULLIF({id_column}, ''), played_at, COALESCE(listen_duration_sec, 0)
+            SELECT {name_column}, {prov_expr}, played_at, COALESCE(listen_duration_sec, 0)
             FROM {source}
             WHERE {name_column} IS NOT NULL AND {name_column} != ''
               AND ({pred}) AND played_at_epoch IS NULL
             """,
-            params,
+            [LEGACY_SOURCE_ID, LEGACY_SOURCE_ID, LEGACY_SOURCE_ID, *params],
         ) as cursor:
-            for name, artist_id, played_at, listen_sec in await cursor.fetchall():
+            for name, prov, played_at, listen_sec in await cursor.fetchall():
                 local = _played_at_to_local_datetime(played_at, tz)
                 if local is None or local.month not in month_to_idx:
                     continue
@@ -631,15 +704,17 @@ async def _yearly_monthly_leaders_and_unique_artists(
                 if existing is None:
                     counts = [0] * month_count
                     listens = [0] * month_count
+                    provs: list[str | None] = [None] * month_count
                     counts[idx] = 1
                     listens[idx] = int(listen_sec or 0)
-                    artist_data[name] = (artist_id, counts, listens)
+                    provs[idx] = prov
+                    artist_data[name] = (counts, listens, provs)
                 else:
-                    existing_id, counts, listens = existing
+                    counts, listens, provs = existing
                     counts[idx] += 1
                     listens[idx] += int(listen_sec or 0)
-                    if existing_id is None and artist_id is not None:
-                        artist_data[name] = (artist_id, counts, listens)
+                    if prov is not None and (provs[idx] is None or prov > provs[idx]):
+                        provs[idx] = prov
 
     unique_artists = len(artist_data)
     leaders = []
@@ -648,8 +723,8 @@ async def _yearly_monthly_leaders_and_unique_artists(
         best_val = 0
         best_cnt = 0
         best_listen = 0
-        best_id: str | None = None
-        for name, (aid, counts, listens) in artist_data.items():
+        best_prov: str | None = None
+        for name, (counts, listens, provs) in artist_data.items():
             cnt = counts[i]
             lsec = listens[i]
             val = lsec if metric == "listen_time" else cnt
@@ -664,9 +739,10 @@ async def _yearly_monthly_leaders_and_unique_artists(
                 best_val = val
                 best_cnt = cnt
                 best_listen = lsec
-                best_id = aid
+                best_prov = provs[i]
         if best_name is None:
             continue
+        best_id, best_cover_id, best_src_id = _unpack_artist_provenance(best_prov)
         m_plays = monthly_counts[m - 1]
         m_listen = monthly_listen_sec[m - 1]
         denom = m_listen if metric == "listen_time" else m_plays
@@ -677,6 +753,8 @@ async def _yearly_monthly_leaders_and_unique_artists(
                 "month": f"{year:04d}-{m:02d}",
                 "artist": best_name,
                 "artist_id": best_id,
+                "cover_art_id": best_cover_id,
+                "source_id": best_src_id,
                 "count": best_cnt,
                 "total_listen_sec": best_listen,
                 "month_total_plays": m_plays,
@@ -688,7 +766,7 @@ async def _yearly_monthly_leaders_and_unique_artists(
 
 
 async def get_review_summary(
-    year: int,
+    year: int | None = None,
     timezone_name: str = TIMEZONE_DEFAULT,
     db_path: str | None = None,
     source_id: str | None = None,
@@ -707,37 +785,8 @@ async def get_review_summary(
         raise ValueError(f"unknown ranking metric: {metric!r}")
     if month is not None and not 1 <= month <= 12:
         raise ValueError("month must be between 1 and 12")
-    if month is None:
-        start = date(year, 1, 1)
-        end = date(year, 12, 31)
-        previous_start = date(year - 1, 1, 1)
-        previous_end = date(year - 1, 12, 31)
-    else:
-        start = date(year, month, 1)
-        end = date(year, month, monthrange(year, month)[1])
-        previous_end = start - timedelta(days=1)
-        previous_start = date(previous_end.year, previous_end.month, 1)
-    _, window_params = _window_predicate(0, timezone_name, start, end)
-    pred, params = _window_predicate(0, timezone_name, start, end)
-    pred, params = _source_predicate(pred, params, source_id)
-    pred, params = _username_predicate(pred, params, username)
-
-    previous_pred, previous_params = _window_predicate(
-        0,
-        timezone_name,
-        previous_start,
-        previous_end,
-    )
-    previous_pred, previous_params = _source_predicate(
-        previous_pred,
-        previous_params,
-        source_id,
-    )
-    previous_pred, previous_params = _username_predicate(
-        previous_pred,
-        previous_params,
-        username,
-    )
+    if year is not None and not 1970 <= year <= 2075:
+        raise ValueError("year must be between 1970 and 2075")
     identity_pred, identity_params = _source_predicate("1=1", [], source_id)
     identity_pred, identity_params = _username_predicate(
         identity_pred,
@@ -781,11 +830,6 @@ async def get_review_summary(
     last_local: datetime | None = None
     is_utc = getattr(tz, "key", None) == "UTC"
     tz_obj = timezone.utc if is_utc else tz
-    bucket_seconds = whole_hour_bucket_seconds(tz, start, end)
-    epoch_bucket = (
-        f"played_at_epoch - ((played_at_epoch % {bucket_seconds} + {bucket_seconds}) "
-        f"% {bucket_seconds})"
-    )
     quality_code_sql = """
         CASE
             WHEN listen_duration_sec IS NULL THEN 0
@@ -802,9 +846,67 @@ async def get_review_summary(
 
     started = time.perf_counter()
     prefer_table_scan = False
+    top5_artist_share_pct: float | None = None
     try:
         async with read_snapshot(path):
             async with connect_db(path) as db:
+                recorded_years = await _recorded_years(
+                    db,
+                    identity_pred,
+                    identity_params,
+                    tz=tz,
+                )
+                now_year = max(1970, min(2075, datetime.now(tz).year))
+                if year is None:
+                    if month is not None or now_year in recorded_years or not recorded_years:
+                        resolved_year = now_year
+                    else:
+                        resolved_year = max(1970, min(2075, recorded_years[0]))
+                else:
+                    resolved_year = year
+                available_years = sorted(
+                    set(recorded_years) | {resolved_year, now_year},
+                    reverse=True,
+                )
+
+                if month is None:
+                    start = date(resolved_year, 1, 1)
+                    end = date(resolved_year, 12, 31)
+                    previous_start = date(resolved_year - 1, 1, 1)
+                    previous_end = date(resolved_year - 1, 12, 31)
+                else:
+                    start = date(resolved_year, month, 1)
+                    end = date(resolved_year, month, monthrange(resolved_year, month)[1])
+                    previous_end = start - timedelta(days=1)
+                    previous_start = date(previous_end.year, previous_end.month, 1)
+                _, window_params = _window_predicate(0, timezone_name, start, end)
+                pred, params = _window_predicate(0, timezone_name, start, end)
+                pred, params = _source_predicate(pred, params, source_id)
+                pred, params = _username_predicate(pred, params, username)
+
+                previous_pred, previous_params = _window_predicate(
+                    0,
+                    timezone_name,
+                    previous_start,
+                    previous_end,
+                )
+                previous_pred, previous_params = _source_predicate(
+                    previous_pred,
+                    previous_params,
+                    source_id,
+                )
+                previous_pred, previous_params = _username_predicate(
+                    previous_pred,
+                    previous_params,
+                    username,
+                )
+
+                bucket_seconds = whole_hour_bucket_seconds(tz, start, end)
+                epoch_bucket = (
+                    f"played_at_epoch - ((played_at_epoch % {bucket_seconds} + {bucket_seconds}) "
+                    f"% {bucket_seconds})"
+                )
+
                 if source_id is None and username is None and len(window_params) == 2:
                     async with db.execute(
                         """
@@ -859,6 +961,7 @@ async def get_review_summary(
                 ) as cursor:
                     bucket_rows = await cursor.fetchall()
                 bucket_local_cache: dict[int, datetime | None] = {}
+                straddling_buckets: set[int] = set()
                 for (
                     bucket_epoch,
                     played_at,
@@ -882,14 +985,21 @@ async def get_review_summary(
                     )
                     if bucket_epoch is not None:
                         epoch_key = int(bucket_epoch)
-                        if epoch_key in bucket_local_cache:
-                            local = bucket_local_cache[epoch_key]
-                        else:
+                        if epoch_key in straddling_buckets:
+                            continue
+                        if epoch_key not in bucket_local_cache:
+                            if bucket_straddles_offset_transition(
+                                epoch_key, bucket_seconds, tz_obj
+                            ):
+                                straddling_buckets.add(epoch_key)
+                                continue
                             try:
                                 local = datetime.fromtimestamp(epoch_key, tz_obj)
                             except (OSError, OverflowError, ValueError):
                                 local = None
                             bucket_local_cache[epoch_key] = local
+                        else:
+                            local = bucket_local_cache[epoch_key]
                     else:
                         saw_null_epoch = True
                         local = _played_at_to_local_datetime(played_at, tz)
@@ -911,6 +1021,40 @@ async def get_review_summary(
                         daily_listen_sec.get(local_day, 0) + seconds
                     )
                     active_dates.add(local_day)
+
+                for ep in sorted(straddling_buckets):
+                    async with db.execute(
+                        f"""
+                        SELECT played_at_epoch, COALESCE(listen_duration_sec, 0)
+                        FROM play_history
+                        WHERE ({pred})
+                          AND played_at_epoch >= ?
+                          AND played_at_epoch < ?
+                        """,
+                        [*params, ep, ep + bucket_seconds],
+                    ) as cursor:
+                        for exact_ep, row_sec in await cursor.fetchall():
+                            try:
+                                local = datetime.fromtimestamp(int(exact_ep), tz_obj)
+                            except (OSError, OverflowError, ValueError):
+                                continue
+                            seconds = int(row_sec or 0)
+                            hour = local.hour
+                            weekday = local.weekday()
+                            hourly_counts[hour] += 1
+                            hourly_listen_sec[hour] += seconds
+                            weekday_counts[weekday] += 1
+                            weekday_listen_sec[weekday] += seconds
+                            weekday_hourly_counts[weekday][hour] += 1
+                            weekday_hourly_listen_sec[weekday][hour] += seconds
+                            monthly_counts[local.month - 1] += 1
+                            monthly_listen_sec[local.month - 1] += seconds
+                            local_day = local.date()
+                            daily_counts[local_day] = daily_counts.get(local_day, 0) + 1
+                            daily_listen_sec[local_day] = (
+                                daily_listen_sec.get(local_day, 0) + seconds
+                            )
+                            active_dates.add(local_day)
 
                 short_play_count = await count_short_plays(db, pred, params)
 
@@ -940,7 +1084,7 @@ async def get_review_summary(
                             db,
                             pred,
                             params,
-                            year=year,
+                            year=resolved_year,
                             tz=tz,
                             active_months=active_months,
                             monthly_counts=monthly_counts,
@@ -1008,14 +1152,6 @@ async def get_review_summary(
                 ) as cursor:
                     previous_total_plays = int((await cursor.fetchone())[0] or 0)
 
-                available_years = await _available_years(
-                    db,
-                    identity_pred,
-                    identity_params,
-                    tz=tz,
-                    requested_year=year,
-                )
-
             if precomputed_top_artists is not None:
                 top_artists = precomputed_top_artists
             elif total_plays == 0:
@@ -1034,6 +1170,24 @@ async def get_review_summary(
                     end_date=end,
                 )
                 top_artists = [{**entry, "name": entry.get("artist")} for entry in raw_artists]
+            if artist_mode == "separate" and top_artists:
+                async with connect_db(path) as db:
+                    top5_artist_share_pct = await compute_separate_top5_artist_share_pct(
+                        db,
+                        pred,
+                        params,
+                        top_artists,
+                        total_plays=total_plays,
+                        total_listen_sec=total_listen_sec,
+                        metric=metric,
+                    )
+            else:
+                top5_artist_share_pct = compute_top5_artist_share_pct(
+                    top_artists,
+                    total_plays=total_plays,
+                    total_listen_sec=total_listen_sec,
+                    metric=metric,
+                )
             if precomputed_top_albums is not None:
                 top_albums = precomputed_top_albums
             elif total_plays == 0:
@@ -1140,6 +1294,7 @@ async def get_review_summary(
                 previous_params,
                 top_artists,
                 artist_mode,
+                metric=metric,
             )
     finally:
         runtime_state.record_stats_query(
@@ -1161,9 +1316,11 @@ async def get_review_summary(
         num = leader_listen if metric == "listen_time" else leader_plays
         monthly_leaders = [
             {
-                "month": f"{year:04d}-{month:02d}",
+                "month": f"{resolved_year:04d}-{month:02d}",
                 "artist": str(leader.get("artist") or leader.get("name") or ""),
                 "artist_id": leader.get("artist_id"),
+                "cover_art_id": leader.get("cover_art_id"),
+                "source_id": leader.get("source_id"),
                 "count": leader_plays,
                 "total_listen_sec": leader_listen,
                 "month_total_plays": m_plays,
@@ -1187,9 +1344,16 @@ async def get_review_summary(
 
     biggest_month = None
     if total_plays:
-        peak = max(monthly_counts)
-        if peak > 0:
-            biggest_month = f"{year:04d}-{monthly_counts.index(peak) + 1:02d}"
+        if metric == "listen_time" and max(monthly_listen_sec) > 0:
+            peak_idx = max(
+                range(12),
+                key=lambda i: (monthly_listen_sec[i], monthly_counts[i], -i),
+            )
+            biggest_month = f"{resolved_year:04d}-{peak_idx + 1:02d}"
+        else:
+            peak = max(monthly_counts)
+            if peak > 0:
+                biggest_month = f"{resolved_year:04d}-{monthly_counts.index(peak) + 1:02d}"
 
     duration_count = total_plays - duration_quality_counts["unknown"]
     duration_coverage_pct = (
@@ -1244,19 +1408,14 @@ async def get_review_summary(
     completion_rate_pct = (
         round(total_plays / attempts_total * 100, 1) if attempts_total > 0 else None
     )
-    top5_artist_share_pct = compute_top5_artist_share_pct(
-        top_artists,
-        total_plays=total_plays,
-        total_listen_sec=total_listen_sec,
-        metric=metric,
-    )
 
     return {
         "period": "month" if month is not None else "year",
-        "year": year,
+        "year": resolved_year,
         "month": month,
         "metric": metric,
         "available_years": available_years,
+        "recorded_years": recorded_years,
         "period_start": start.isoformat(),
         "period_end": end.isoformat(),
         "timezone": timezone_name,
@@ -1283,7 +1442,7 @@ async def get_review_summary(
         "biggest_month": biggest_month,
         "monthly": [
             {
-                "month": f"{year:04d}-{m:02d}",
+                "month": f"{resolved_year:04d}-{m:02d}",
                 "count": monthly_counts[m - 1],
                 "total_listen_sec": monthly_listen_sec[m - 1],
             }

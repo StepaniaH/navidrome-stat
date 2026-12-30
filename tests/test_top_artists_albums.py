@@ -36,8 +36,8 @@ def test_get_top_artists_groups_and_orders(db_path):
     rows = asyncio.run(get_top_artists(db_path=db_path))
 
     assert rows == [
-        _row("artist", "Alpha", 2, 70, 2, artist_id=None, unique_tracks=2),
-        _row("artist", "Beta", 1, 10, 1, artist_id=None, unique_tracks=1),
+        _row("artist", "Alpha", 2, 70, 2, artist_id=None, cover_art_id=None, source_id="legacy", unique_tracks=2),
+        _row("artist", "Beta", 1, 10, 1, artist_id=None, cover_art_id=None, source_id="legacy", unique_tracks=1),
     ]
 
 
@@ -90,7 +90,7 @@ def test_get_top_albums_groups_and_orders(db_path):
 @pytest.mark.parametrize(
     ("name_key", "default_name", "get_entity", "expected_extra"),
     [
-        ("artist", "Alpha", get_top_artists, {"artist_id": None, "unique_tracks": 1}),
+        ("artist", "Alpha", get_top_artists, {"artist_id": None, "cover_art_id": None, "source_id": "legacy", "unique_tracks": 1}),
         (
             "album",
             "Record A",
@@ -140,6 +140,8 @@ async def test_api_top_artists(mock_get):
             "total_listen_sec": 120,
             "value": 5,
             "artist_id": None,
+            "cover_art_id": None,
+            "source_id": None,
             "unique_tracks": None,
         }
     ]

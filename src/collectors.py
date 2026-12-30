@@ -351,7 +351,18 @@ async def _desired_collector_configs() -> list[dict]:
     configured = await list_servers()
     if configured:
         _warn_if_env_connection_shadowed(len(configured))
-        return [server for server in configured if server.get("enabled", True)]
+        desired: list[dict] = []
+        for server in configured:
+            if not server.get("enabled", True):
+                continue
+            if "password" in server and not server["password"]:
+                logger.warning(
+                    "Skipping enabled server %s with missing or undecryptable password",
+                    server.get("id"),
+                )
+                continue
+            desired.append(server)
+        return desired
     config = await resolve_effective_source_config()
     if not has_full_config(config):
         return []

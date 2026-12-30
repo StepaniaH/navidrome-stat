@@ -37,23 +37,59 @@ async def get_playback_history(
             WITH aggregated AS (
                 SELECT
                     username,
-                    track_id,
                     COALESCE(source_id, ?) AS source_id,
+                    COALESCE(track_id, '') AS track_id_key,
+                    CASE
+                        WHEN track_id IS NOT NULL AND track_id != '' THEN ''
+                        ELSE COALESCE(title, '')
+                    END AS title_key,
+                    CASE
+                        WHEN track_id IS NOT NULL AND track_id != '' THEN ''
+                        ELSE COALESCE(artist, '')
+                    END AS artist_key,
+                    CASE
+                        WHEN track_id IS NOT NULL AND track_id != '' THEN ''
+                        ELSE COALESCE(album, '')
+                    END AS album_key,
                     COUNT(*) AS play_count,
                     SUM(COALESCE(listen_duration_sec, 0)) AS total_listen_sec,
                     MAX(played_at_epoch) AS latest_played_at_epoch
                 FROM play_history
                 WHERE {pred}
-                GROUP BY COALESCE(source_id, ?), username, track_id
+                GROUP BY
+                    COALESCE(source_id, ?),
+                    username,
+                    track_id_key,
+                    title_key,
+                    artist_key,
+                    album_key
             ), latest AS (
                 SELECT aggregated.*, MAX(ph.id) AS latest_id
                 FROM aggregated
                 JOIN play_history ph
                   ON COALESCE(ph.source_id, ?) = aggregated.source_id
                  AND ph.username IS aggregated.username
-                 AND ph.track_id IS aggregated.track_id
+                 AND COALESCE(ph.track_id, '') = aggregated.track_id_key
+                 AND CASE
+                       WHEN ph.track_id IS NOT NULL AND ph.track_id != '' THEN ''
+                       ELSE COALESCE(ph.title, '')
+                     END = aggregated.title_key
+                 AND CASE
+                       WHEN ph.track_id IS NOT NULL AND ph.track_id != '' THEN ''
+                       ELSE COALESCE(ph.artist, '')
+                     END = aggregated.artist_key
+                 AND CASE
+                       WHEN ph.track_id IS NOT NULL AND ph.track_id != '' THEN ''
+                       ELSE COALESCE(ph.album, '')
+                     END = aggregated.album_key
                  AND ph.played_at_epoch IS aggregated.latest_played_at_epoch
-                GROUP BY aggregated.source_id, aggregated.username, aggregated.track_id
+                GROUP BY
+                    aggregated.source_id,
+                    aggregated.username,
+                    aggregated.track_id_key,
+                    aggregated.title_key,
+                    aggregated.artist_key,
+                    aggregated.album_key
             )
             SELECT
                 ph.username,

@@ -39,6 +39,7 @@ from src.schemas import (
     SourceTestRequest,
     SourceTestResponse,
 )
+from src.server_registry import get_server_raw_password
 from src.source_config import (
     credentials_for_source,
     get_saved_source_config,
@@ -253,14 +254,21 @@ async def api_servers_update(server_id: str, body: ServerRequest):
         existing = await get_server(server_id)
         if existing is None:
             raise HTTPException(status_code=404, detail="Server not found")
+        raw_ciphertext = await get_server_raw_password(server_id)
         server = {"id": server_id, "display_name": body.display_name.strip(), "url": url,
                   "username": body.username.strip(), "password": body.password or existing["password"],
                   "enabled": body.enabled,
                   "backfill_playlist_id": _clean_playlist_id(body.backfill_playlist_id)}
-        await stats_service.update_server(server)
+        if not body.password and not existing["password"] and raw_ciphertext is not None:
+            await save_server(server, raw_password=raw_ciphertext)
+            await stats_service.invalidate()
+        else:
+            await stats_service.update_server(server)
         try:
             await apply_collector_runtime_or_rollback(
-                lambda: save_server(existing)
+                lambda: save_server(existing, raw_password=raw_ciphertext)
+                if raw_ciphertext is not None
+                else save_server(existing)
             )
         except CollectorApplyError as exc:
             raise HTTPException(
@@ -274,11 +282,14 @@ async def api_servers_update(server_id: str, body: ServerRequest):
 async def api_servers_delete(server_id: str):
     async with server_mutation_lock():
         existing = await get_server(server_id)
+        raw_ciphertext = await get_server_raw_password(server_id) if existing else None
         if not existing or not await stats_service.remove_server(server_id):
             raise HTTPException(status_code=404, detail="Server not found")
         try:
             await apply_collector_runtime_or_rollback(
-                lambda: save_server(existing)
+                lambda: save_server(existing, raw_password=raw_ciphertext)
+                if raw_ciphertext is not None
+                else save_server(existing)
             )
         except CollectorApplyError as exc:
             raise HTTPException(

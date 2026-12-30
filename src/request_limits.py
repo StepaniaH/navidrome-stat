@@ -11,6 +11,18 @@ IMPORT_TOO_LARGE_DETAIL = "Import payload is too large"
 HeaderWrapper = Callable[[Response], Response]
 
 
+def route_relative_path(path: str, root_path: str = "") -> str:
+    """Strip an ASGI ``root_path`` prefix from ``path`` cleanly."""
+    prefix = (root_path or "").rstrip("/")
+    if not prefix:
+        return path or "/"
+    if path == prefix:
+        return "/"
+    if path.startswith(prefix + "/"):
+        return path[len(prefix):]
+    return path or "/"
+
+
 def is_privacy_import_request(method: str, path: str) -> bool:
     return (
         method == "POST"
@@ -91,8 +103,11 @@ class PrivacyImportBodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
         method = scope.get("method", "")
-        path = scope.get("path", "")
-        if not is_privacy_import_request(str(method), str(path)):
+        path = route_relative_path(
+            str(scope.get("path", "")),
+            str(scope.get("root_path", "")),
+        )
+        if not is_privacy_import_request(str(method), path):
             await self.app(scope, receive, send)
             return
 

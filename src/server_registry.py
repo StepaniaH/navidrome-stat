@@ -2,6 +2,7 @@
 
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Mapping
 
 import aiosqlite
@@ -102,14 +103,40 @@ async def get_server(
     return record
 
 
+async def get_server_raw_password(
+    server_id: str,
+    db_path: str | None = None,
+) -> str | None:
+    """Return the raw stored password column without decrypting, or None if absent."""
+    path = _path(db_path)
+    if not Path(path).is_file():
+        return None
+    try:
+        async with connect_db(path) as db:
+            async with db.execute(
+                "SELECT password FROM servers WHERE id = ?",
+                (server_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+    except Exception:
+        return None
+    return str(row[0]) if row and row[0] is not None else None
+
+
 async def save_server(
     server: ServerConfig | Mapping[str, Any],
     db_path: str | None = None,
+    *,
+    raw_password: str | None = None,
 ) -> None:
     server = server if isinstance(server, ServerConfig) else ServerConfig.from_mapping(server)
     path = _path(db_path)
     now = datetime.now(timezone.utc).isoformat()
-    stored_password = encrypt(server.password, db_path=path)
+    stored_password = (
+        raw_password
+        if raw_password is not None
+        else encrypt(server.password, db_path=path)
+    )
     async with connect_db(path) as db:
         await db.execute(
             """

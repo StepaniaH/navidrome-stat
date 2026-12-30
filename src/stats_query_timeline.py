@@ -11,6 +11,7 @@ from src.windows import (
     _source_predicate,
     _username_predicate,
     _window_predicate,
+    bucket_straddles_offset_transition,
     resolve_timezone,
 )
 
@@ -158,12 +159,18 @@ async def get_time_bucket_stats(
                 f"WHERE ({pred}) AND played_at_epoch IS NULL"
             )
             bucket_cache: dict[int, tuple[date, int, int] | None] = {}
+            straddling_buckets: set[int] = set()
             async with db.execute(query, params * 2) as cursor:
                 async for row in cursor:
                     if row[0] is not None:
                         epoch = int(row[0])
+                        if epoch in straddling_buckets:
+                            continue
                         resolved = bucket_cache.get(epoch)
                         if epoch not in bucket_cache:
+                            if bucket_straddles_offset_transition(epoch, bucket_seconds, tz_obj):
+                                straddling_buckets.add(epoch)
+                                continue
                             try:
                                 local = datetime.fromtimestamp(epoch, tz_obj)
                             except (OSError, OverflowError, ValueError):
@@ -197,10 +204,46 @@ async def get_time_bucket_stats(
                         direct_hourly[hour] += count
                     elif is_transcoding == 1:
                         transcoded_hourly[hour] += count
+
+            for ep in sorted(straddling_buckets):
+                async with db.execute(
+                    f"""
+                    SELECT played_at_epoch,
+                           COALESCE(NULLIF(client_name, ''), ''),
+                           is_transcoding,
+                           COALESCE(listen_duration_sec, 0)
+                    FROM play_history
+                    WHERE ({pred})
+                      AND played_at_epoch >= ?
+                      AND played_at_epoch < ?
+                    """,
+                    [*params, ep, ep + bucket_seconds],
+                ) as cursor:
+                    async for exact_ep, client_key_raw, is_transcoding, row_listen in cursor:
+                        try:
+                            local = datetime.fromtimestamp(int(exact_ep), tz_obj)
+                        except (OSError, OverflowError, ValueError):
+                            continue
+                        local_date, weekday, hour = local.date(), local.weekday(), local.hour
+                        client_key = str(client_key_raw or "")
+                        listen_sec = int(row_listen or 0)
+                        hourly_counts[hour] = hourly_counts.get(hour, 0) + 1
+                        daily_counts[local_date] = daily_counts.get(local_date, 0) + 1
+                        heatmap_counts[(weekday, hour)] += 1
+                        client_plays = per_client_plays.get(client_key)
+                        if client_plays is None:
+                            client_plays = [0] * WEEKDAY_HOUR_HOUR_COUNT
+                            per_client_plays[client_key] = client_plays
+                            per_client_listen[client_key] = [0] * WEEKDAY_HOUR_HOUR_COUNT
+                        client_plays[hour] += 1
+                        per_client_listen[client_key][hour] += listen_sec
+                        if is_transcoding == 0:
+                            direct_hourly[hour] += 1
+                        elif is_transcoding == 1:
+                            transcoded_hourly[hour] += 1
         else:
-            # Every modern IANA offset (including :30, :45, and DST transitions) is
-            # invariant within aligned 15-minute UTC intervals, so SQLite can always
-            # pre-aggregate by 900-second epoch buckets before converting once in Python.
+            # SQLite pre-aggregates by 900s UTC buckets; any rare bucket straddling
+            # a non-15m historical offset transition is refined using exact row epochs.
             epoch_bucket_900 = "played_at_epoch - ((played_at_epoch % 900 + 900) % 900)"
             query = (
                 f"SELECT {epoch_bucket_900} AS bucket_epoch, NULL, COUNT(*) FROM play_history "
@@ -208,18 +251,22 @@ async def get_time_bucket_stats(
                 "UNION ALL SELECT NULL, played_at, 1 FROM play_history "
                 f"WHERE ({pred}) AND played_at_epoch IS NULL"
             )
+            straddling_buckets = set()
             async with db.execute(query, params * 2) as cursor:
                 async for row in cursor:
                     # Older timestamps can be parseable by Python but not SQLite
                     # (for example a compact +0000 offset). Keep their fallback.
-                    try:
-                        local = (
-                            datetime.fromtimestamp(int(row[0]), tz_obj)
-                            if row[0] is not None
-                            else _played_at_to_local_datetime(row[1], tz)
-                        )
-                    except (OSError, OverflowError, ValueError):
-                        continue
+                    if row[0] is not None:
+                        ep = int(row[0])
+                        if bucket_straddles_offset_transition(ep, 900, tz_obj):
+                            straddling_buckets.add(ep)
+                            continue
+                        try:
+                            local = datetime.fromtimestamp(ep, tz_obj)
+                        except (OSError, OverflowError, ValueError):
+                            continue
+                    else:
+                        local = _played_at_to_local_datetime(row[1], tz)
                     if local is None:
                         continue
                     count = row[2]
@@ -227,6 +274,27 @@ async def get_time_bucket_stats(
                     local_date = local.date()
                     daily_counts[local_date] = daily_counts.get(local_date, 0) + count
                     heatmap_counts[(local.weekday(), local.hour)] += count
+
+            for ep in sorted(straddling_buckets):
+                async with db.execute(
+                    f"""
+                    SELECT played_at_epoch
+                    FROM play_history
+                    WHERE ({pred})
+                      AND played_at_epoch >= ?
+                      AND played_at_epoch < ?
+                    """,
+                    [*params, ep, ep + 900],
+                ) as cursor:
+                    async for (exact_ep,) in cursor:
+                        try:
+                            local = datetime.fromtimestamp(int(exact_ep), tz_obj)
+                        except (OSError, OverflowError, ValueError):
+                            continue
+                        hourly_counts[local.hour] = hourly_counts.get(local.hour, 0) + 1
+                        local_date = local.date()
+                        daily_counts[local_date] = daily_counts.get(local_date, 0) + 1
+                        heatmap_counts[(local.weekday(), local.hour)] += 1
 
     hourly = [{"hour": hour, "count": hourly_counts[hour]} for hour in sorted(hourly_counts)]
     if days <= 0 and (start_date is None or end_date is None):

@@ -239,6 +239,22 @@ def whole_hour_bucket_seconds(
     return 3600
 
 
+def bucket_straddles_offset_transition(
+    bucket_epoch: int,
+    bucket_seconds: int,
+    tz_obj,
+) -> bool:
+    """Return True if a UTC epoch bucket spans a mid-bucket UTC offset change."""
+    if tz_obj is timezone.utc:
+        return False
+    try:
+        start_dt = datetime.fromtimestamp(bucket_epoch, tz_obj)
+        end_dt = datetime.fromtimestamp(bucket_epoch + bucket_seconds - 1, tz_obj)
+    except (OSError, OverflowError, ValueError):
+        return False
+    return start_dt.utcoffset() != end_dt.utcoffset()
+
+
 def _local_date_range(
     days: int,
     tz: ZoneInfo,

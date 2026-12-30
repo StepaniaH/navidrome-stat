@@ -477,6 +477,21 @@ async def test_scoped_cache_keeps_past_year_review_and_retention_accepts_multi_y
         },
         db_path=stage1a_db,
     )
+    await save_play_session(
+        {
+            "session_id": "s-2026-existing",
+            "last_seen_at": "2026-01-10T10:00:00+00:00",
+            "username": "listener",
+            "track_id": "tr-2026-init",
+            "title": "2026 Opener",
+            "artist": "New Artist",
+            "album": "New Album",
+            "duration_sec": 180,
+            "finalized": True,
+            "source_id": "srv-1",
+        },
+        db_path=stage1a_db,
+    )
 
     build_calls = 0
     original_review = stats_service._cache.get_or_create

@@ -3,6 +3,7 @@
 import hmac
 import json
 import logging
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -105,9 +106,19 @@ async def submit_listens(request: Request):
         raise HTTPException(status_code=503, detail="Listen persistence failed") from exc
     if submission.listen_type == "single":
         for event in submission.events:
+            played_at_dt: datetime | None = None
+            raw_played_at = event.get("played_at")
+            if isinstance(raw_played_at, str):
+                try:
+                    played_at_dt = datetime.fromisoformat(raw_played_at).astimezone(timezone.utc)
+                except ValueError:
+                    played_at_dt = None
             playing_now_store.clear(
                 str(event.get("source_id") or config.source_id),
                 str(event.get("username") or ""),
+                title=event.get("title"),
+                artist=event.get("artist"),
+                played_at=played_at_dt,
             )
     return {
         "status": "ok",

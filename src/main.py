@@ -19,7 +19,6 @@ from fastapi.staticfiles import StaticFiles
 from src import collectors, config
 from src.auth import (
     AccessContext,
-    _presented_bearer_token,
     authorization_context,
     bind_access_context,
     is_auth_enabled,
@@ -32,7 +31,7 @@ from src.database import init_db
 from src.instance_lock import database_instance_lock
 from src.listenbrainz_ingest import load_ingest_config
 from src.privacy_ops import IMPORT_MAX_PAYLOAD_BYTES
-from src.request_limits import PrivacyImportBodyLimitMiddleware
+from src.request_limits import PrivacyImportBodyLimitMiddleware, route_relative_path
 from src.retention import (
     retention_maintenance_loop,
     run_startup_retention_purge,
@@ -41,6 +40,7 @@ from src.routes import listenbrainz, privacy, servers, stats, supporter, system
 from src.runtime_state import runtime_state
 from src.supporter import log_startup_notice
 from src.version import APP_VERSION, PROJECT_NAME
+from src.viewer_tokens import AuthStoreUnavailableError
 
 logging.basicConfig(level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -122,10 +122,17 @@ def _is_auth_exempt(path: str) -> bool:
     return False
 
 
+def _request_path(request: Request) -> str:
+    return route_relative_path(
+        request.url.path,
+        str(request.scope.get("root_path", "")),
+    )
+
+
 def _viewer_path_allowed(request: Request) -> bool:
     """Limit viewer requests to read-only statistics endpoints."""
 
-    path = request.url.path
+    path = _request_path(request)
     if path in {"/", "/review", "/review/", "/history", "/history/", "/api/about", "/api/auth/logout"}:
         return True
     if path.startswith("/static/"):
@@ -140,7 +147,7 @@ def _viewer_path_allowed(request: Request) -> bool:
 def _apply_viewer_query_scope(request: Request, access: AccessContext) -> bool:
     """Inject fixed viewer filters; return False for an attempted scope escape."""
 
-    path = request.url.path
+    path = _request_path(request)
     if not (path.startswith("/api/stats/") or path == "/api/coverart"):
         return True
     pairs = parse_qsl(request.scope.get("query_string", b"").decode(), keep_blank_values=True)
@@ -199,11 +206,11 @@ def _normalize_host_netloc(netloc: str) -> str:
     return lowered
 
 
-def _csrf_origin_allowed(request: Request) -> bool:
+def _csrf_origin_allowed(request: Request, access: AccessContext) -> bool:
     """Reject cross-site cookie-authenticated mutations using Origin / Sec-Fetch-Site."""
     if request.method not in _MUTATING_METHODS:
         return True
-    if _presented_bearer_token(request) is not None:
+    if access.auth_method == "bearer":
         return True
 
     sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
@@ -244,24 +251,39 @@ def _csrf_origin_allowed(request: Request) -> bool:
 
 @app.middleware("http")
 async def stats_auth_middleware(request: Request, call_next):
-    if not is_auth_enabled():
+    path = _request_path(request)
+    try:
+        auth_enabled = is_auth_enabled()
+    except AuthStoreUnavailableError:
+        return JSONResponse(
+            {"detail": "Authentication store temporarily unavailable"},
+            status_code=503,
+        )
+    if not auth_enabled:
         context_token = bind_access_context(AccessContext(level="admin"))
         try:
             return await call_next(request)
         finally:
             reset_access_context(context_token)
 
-    path = request.url.path
     if _is_auth_exempt(path):
         return await call_next(request)
-    access = authorization_context(request)
+    try:
+        access = authorization_context(request)
+    except AuthStoreUnavailableError:
+        return JSONResponse(
+            {"detail": "Authentication store temporarily unavailable"},
+            status_code=503,
+        )
     if access is not None:
-        if not _csrf_origin_allowed(request):
+        if not _csrf_origin_allowed(request, access):
             return JSONResponse({"detail": "Forbidden"}, status_code=403)
         if access.level == "viewer":
             if not _viewer_path_allowed(request):
                 if path in {"/settings", "/settings/"} and request.method in {"GET", "HEAD"}:
-                    return RedirectResponse(url="/", status_code=303)
+                    root_prefix = str(request.scope.get("root_path", "")).rstrip("/")
+                    target = f"{root_prefix}/" if root_prefix else "/"
+                    return RedirectResponse(url=target, status_code=303)
                 return JSONResponse({"detail": "Forbidden"}, status_code=403)
             if not _apply_viewer_query_scope(request, access):
                 return JSONResponse({"detail": "Forbidden"}, status_code=403)
@@ -286,6 +308,17 @@ async def security_headers_middleware(request: Request, call_next):
 
 
 app.add_middleware(GZipMiddleware, minimum_size=500)
+
+
+@app.exception_handler(AuthStoreUnavailableError)
+async def auth_store_unavailable_handler(
+    _request: Request,
+    _exc: AuthStoreUnavailableError,
+):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Authentication store temporarily unavailable"},
+    )
 
 
 @app.exception_handler(ValueError)

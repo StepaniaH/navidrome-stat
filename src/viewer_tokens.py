@@ -23,6 +23,10 @@ SESSION_GENERATION_META_KEY = "session_generation"
 VIEWER_TOKEN_PREFIX = "nsv_"
 
 
+class AuthStoreUnavailableError(RuntimeError):
+    """Raised when the persistent authentication store cannot be read."""
+
+
 @dataclass(frozen=True, slots=True)
 class ManagedViewerToken:
     """Immutable cached representation of a managed viewer token."""
@@ -58,16 +62,22 @@ def format_token_preview(raw_token: str) -> str:
     return f"{raw_token[:8]}…{raw_token[-4:]}"
 
 
-def _file_sig(path: str) -> tuple[int, int] | None:
+def _file_sig(path: str, *, required: bool = False) -> tuple[int, int] | None:
     try:
         st = os.stat(path)
-    except OSError:
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        if required:
+            raise AuthStoreUnavailableError(
+                "Authentication store temporarily unavailable"
+            ) from exc
         return None
     return (st.st_mtime_ns, st.st_size)
 
 
 def _db_stat_signature(abs_path: str) -> tuple[Any, ...]:
-    return (_file_sig(abs_path), _file_sig(abs_path + "-wal"))
+    return (_file_sig(abs_path, required=True), _file_sig(abs_path + "-wal"))
 
 
 def invalidate_auth_store_cache(db_path: str | None = None) -> None:
@@ -79,6 +89,10 @@ def invalidate_auth_store_cache(db_path: str | None = None) -> None:
             _AUTH_STORE_CACHE.clear()
         else:
             _AUTH_STORE_CACHE.pop(os.path.abspath(db_path), None)
+
+
+def _is_missing_table_error(exc: sqlite3.OperationalError) -> bool:
+    return "no such table" in str(exc).lower()
 
 
 def _read_auth_store_sync(abs_path: str) -> tuple[tuple[ManagedViewerToken, ...], int]:
@@ -97,7 +111,11 @@ def _read_auth_store_sync(abs_path: str) -> tuple[tuple[ManagedViewerToken, ...]
                 parsed = int(row[0])
                 if parsed >= 1:
                     generation = parsed
-        except (sqlite3.OperationalError, ValueError, TypeError):
+        except sqlite3.OperationalError as exc:
+            if not _is_missing_table_error(exc):
+                raise
+            generation = 1
+        except (ValueError, TypeError):
             generation = 1
 
         tokens: list[ManagedViewerToken] = []
@@ -121,11 +139,19 @@ def _read_auth_store_sync(abs_path: str) -> tuple[tuple[ManagedViewerToken, ...]
                         created_at=str(row[6]),
                     )
                 )
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            if not _is_missing_table_error(exc):
+                raise
             tokens = []
         return tuple(tokens), generation
-    except (sqlite3.Error, OSError):
+    except FileNotFoundError:
         return (), 1
+    except (sqlite3.Error, OSError) as exc:
+        if not Path(abs_path).is_file():
+            return (), 1
+        raise AuthStoreUnavailableError(
+            "Authentication store temporarily unavailable"
+        ) from exc
     finally:
         if conn is not None:
             conn.close()

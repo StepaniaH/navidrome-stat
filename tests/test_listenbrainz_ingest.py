@@ -238,6 +238,8 @@ async def test_multiuser_requires_user_name_and_single_clears_playing_now(
 
         single = _payload()
         single["payload"][0]["user_name"] = "eva"
+        single["payload"][0]["track_metadata"]["artist_name"] = "Janacek"
+        single["payload"][0]["track_metadata"]["track_name"] = "Sinfonietta"
         assert (await ac.post("/1/submit-listens", headers=headers, json=single)).status_code == 200
         assert not any(item["username"] == "eva" for item in active_now_playing())
 

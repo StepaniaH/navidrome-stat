@@ -21,6 +21,7 @@ from src.stats_query_common import scope_predicate
 from src.stats_scope import StatsScope
 from src.windows import (
     _local_date_range,
+    bucket_straddles_offset_transition,
     resolve_timezone,
     whole_hour_bucket_seconds,
 )
@@ -276,6 +277,21 @@ async def _scan_album_shapes(
     entity_cols: dict[tuple[str, str], dict] = {}
     col_totals: dict[str, dict] = {}
     bucket_cache: dict[int, tuple[str, str] | None] = {}
+    straddling_buckets: set[int] = set()
+    album_shape_from = """
+        FROM play_history AS history
+        LEFT JOIN relation_selected_album AS selected
+          ON selected.source_id_key = COALESCE(NULLIF(history.source_id, ''), ?)
+         AND selected.album_id_key = COALESCE(NULLIF(history.album_id, ''), '')
+         AND selected.album_key = CASE
+             WHEN NULLIF(history.album_id, '') IS NOT NULL THEN ''
+             ELSE history.album
+         END
+         AND selected.artist_key = CASE
+             WHEN NULLIF(history.album_id, '') IS NOT NULL THEN ''
+             ELSE COALESCE(NULLIF(history.artist, ''), '')
+         END
+    """
     async with db.execute(
         f"""
         SELECT
@@ -297,18 +313,7 @@ async def _scan_album_shapes(
             END AS col_key,
             COUNT(*) AS play_count,
             COALESCE(SUM(listen_duration_sec), 0) AS total_listen_sec
-        FROM play_history AS history
-        LEFT JOIN relation_selected_album AS selected
-          ON selected.source_id_key = COALESCE(NULLIF(history.source_id, ''), ?)
-         AND selected.album_id_key = COALESCE(NULLIF(history.album_id, ''), '')
-         AND selected.album_key = CASE
-             WHEN NULLIF(history.album_id, '') IS NOT NULL THEN ''
-             ELSE history.album
-         END
-         AND selected.artist_key = CASE
-             WHEN NULLIF(history.album_id, '') IS NOT NULL THEN ''
-             ELSE COALESCE(NULLIF(history.artist, ''), '')
-         END
+        {album_shape_from}
         WHERE ({predicate})
           AND history.album IS NOT NULL
           AND history.album != ''
@@ -318,32 +323,67 @@ async def _scan_album_shapes(
         [OTHER_KEY, LEGACY_SOURCE_ID, *params],
     ) as cursor:
         rows = await cursor.fetchall()
+
+    def _accumulate_album_row(epoch_val: int, trend_k, daypart_k, col_k, plays: int, duration: int) -> None:
+        resolved = bucket_cache.get(epoch_val)
+        if epoch_val not in bucket_cache:
+            try:
+                local = datetime.fromtimestamp(epoch_val, tz_obj)
+            except (OSError, OverflowError, ValueError):
+                bucket_cache[epoch_val] = None
+                return
+            resolved = (_bucket_for_day(local.date(), grain), _daypart(local.hour))
+            bucket_cache[epoch_val] = resolved
+        if resolved is None:
+            return
+        bucket, daypart = resolved
+        _add_aggregate(trend, (bucket, str(trend_k)), plays, duration)
+        if daypart_k is not None:
+            entity_key = str(daypart_k)
+            _add_aggregate(dayparts, (entity_key, daypart), plays, duration)
+            if col_k is not None:
+                col_key = str(col_k)
+                _add_aggregate(entity_cols, (entity_key, col_key), plays, duration)
+                _add_aggregate(col_totals, col_key, plays, duration)
+
     for row in rows:
         if row[0] is None:
             continue
         epoch = int(row[0])
-        resolved = bucket_cache.get(epoch)
-        if epoch not in bucket_cache:
-            try:
-                local = datetime.fromtimestamp(epoch, tz_obj)
-            except (OSError, OverflowError, ValueError):
-                bucket_cache[epoch] = None
-                continue
-            resolved = (_bucket_for_day(local.date(), grain), _daypart(local.hour))
-            bucket_cache[epoch] = resolved
-        if resolved is None:
+        if epoch in straddling_buckets:
             continue
-        bucket, daypart = resolved
-        plays = int(row[4] or 0)
-        duration = int(row[5] or 0)
-        _add_aggregate(trend, (bucket, str(row[1])), plays, duration)
-        if row[2] is not None:
-            entity_key = str(row[2])
-            _add_aggregate(dayparts, (entity_key, daypart), plays, duration)
-            if row[3] is not None:
-                col_key = str(row[3])
-                _add_aggregate(entity_cols, (entity_key, col_key), plays, duration)
-                _add_aggregate(col_totals, col_key, plays, duration)
+        if epoch not in bucket_cache and bucket_straddles_offset_transition(
+            epoch, bucket_seconds, tz_obj
+        ):
+            straddling_buckets.add(epoch)
+            continue
+        _accumulate_album_row(
+            epoch, row[1], row[2], row[3], int(row[4] or 0), int(row[5] or 0)
+        )
+
+    for ep in sorted(straddling_buckets):
+        async with db.execute(
+            f"""
+            SELECT
+                history.played_at_epoch,
+                CASE WHEN selected.in_trend = 1 THEN selected.entity_key ELSE ? END,
+                CASE WHEN selected.in_scatter = 1 THEN selected.entity_key ELSE NULL END,
+                CASE WHEN selected.in_matrix = 1 THEN COALESCE(NULLIF(history.client_name, ''), '') ELSE NULL END,
+                1,
+                COALESCE(listen_duration_sec, 0)
+            {album_shape_from}
+            WHERE ({predicate})
+              AND history.album IS NOT NULL
+              AND history.album != ''
+              AND history.played_at_epoch >= ?
+              AND history.played_at_epoch < ?
+            """,
+            [OTHER_KEY, LEGACY_SOURCE_ID, *params, ep, ep + bucket_seconds],
+        ) as cursor:
+            for row in await cursor.fetchall():
+                _accumulate_album_row(
+                    int(row[0]), row[1], row[2], row[3], int(row[4] or 0), int(row[5] or 0)
+                )
     return trend, dayparts, entity_cols, col_totals
 
 
@@ -401,7 +441,8 @@ async def _scan_totals(
                     COALESCE(source_id, ?) || char(31) ||
                     CASE
                         WHEN track_id IS NOT NULL AND track_id != '' THEN 'id:' || track_id
-                        ELSE 'legacy:' || COALESCE(title, '') || char(31) || COALESCE(album, '')
+                        ELSE 'legacy:' || COALESCE(title, '') || char(31)
+                             || COALESCE(artist, '') || char(31) || COALESCE(album, '')
                     END
                 ))
             """
@@ -656,6 +697,7 @@ async def _scan_grouped_shapes(
     entity_cols: dict[tuple[str, str], dict] = {}
     col_totals: dict[str, dict] = {}
     bucket_cache: dict[int, tuple[str, str] | None] = {}
+    straddling_buckets: set[int] = set()
     async with db.execute(
         f"""
         SELECT
@@ -688,32 +730,68 @@ async def _scan_grouped_shapes(
         [OTHER_KEY, *params],
     ) as cursor:
         rows = await cursor.fetchall()
+
+    def _accumulate_grouped_row(epoch_val: int, trend_k, daypart_k, col_k, plays: int, duration: int) -> None:
+        resolved = bucket_cache.get(epoch_val)
+        if epoch_val not in bucket_cache:
+            try:
+                local = datetime.fromtimestamp(epoch_val, tz_obj)
+            except (OSError, OverflowError, ValueError):
+                bucket_cache[epoch_val] = None
+                return
+            resolved = (_bucket_for_day(local.date(), grain), _daypart(local.hour))
+            bucket_cache[epoch_val] = resolved
+        if resolved is None:
+            return
+        bucket, daypart = resolved
+        _add_aggregate(trend, (bucket, str(trend_k)), plays, duration)
+        if daypart_k is not None:
+            entity_key = str(daypart_k)
+            _add_aggregate(dayparts, (entity_key, daypart), plays, duration)
+            if col_k is not None:
+                col_key = str(col_k)
+                _add_aggregate(entity_cols, (entity_key, col_key), plays, duration)
+                _add_aggregate(col_totals, col_key, plays, duration)
+
     for row in rows:
         if row[0] is None:
             continue
         epoch = int(row[0])
-        resolved = bucket_cache.get(epoch)
-        if epoch not in bucket_cache:
-            try:
-                local = datetime.fromtimestamp(epoch, tz_obj)
-            except (OSError, OverflowError, ValueError):
-                bucket_cache[epoch] = None
-                continue
-            resolved = (_bucket_for_day(local.date(), grain), _daypart(local.hour))
-            bucket_cache[epoch] = resolved
-        if resolved is None:
+        if epoch in straddling_buckets:
             continue
-        bucket, daypart = resolved
-        plays = int(row[4] or 0)
-        duration = int(row[5] or 0)
-        _add_aggregate(trend, (bucket, str(row[1])), plays, duration)
-        if row[2] is not None:
-            entity_key = str(row[2])
-            _add_aggregate(dayparts, (entity_key, daypart), plays, duration)
-            if row[3] is not None:
-                col_key = str(row[3])
-                _add_aggregate(entity_cols, (entity_key, col_key), plays, duration)
-                _add_aggregate(col_totals, col_key, plays, duration)
+        if epoch not in bucket_cache and bucket_straddles_offset_transition(
+            epoch, bucket_seconds, tz_obj
+        ):
+            straddling_buckets.add(epoch)
+            continue
+        _accumulate_grouped_row(
+            epoch, row[1], row[2], row[3], int(row[4] or 0), int(row[5] or 0)
+        )
+
+    for ep in sorted(straddling_buckets):
+        async with db.execute(
+            f"""
+            SELECT
+                history.played_at_epoch,
+                CASE WHEN selected.in_trend = 1 THEN selected.entity_key ELSE ? END,
+                CASE WHEN selected.in_scatter = 1 THEN selected.entity_key ELSE NULL END,
+                CASE WHEN selected.in_matrix = 1 THEN {col_expr} ELSE NULL END,
+                1,
+                COALESCE(listen_duration_sec, 0)
+            FROM play_history AS history
+            LEFT JOIN relation_selected_label AS selected
+              ON selected.label = {label_expr}
+            WHERE ({predicate})
+              {extra_where}
+              AND history.played_at_epoch >= ?
+              AND history.played_at_epoch < ?
+            """,
+            [OTHER_KEY, *params, ep, ep + bucket_seconds],
+        ) as cursor:
+            for row in await cursor.fetchall():
+                _accumulate_grouped_row(
+                    int(row[0]), row[1], row[2], row[3], int(row[4] or 0), int(row[5] or 0)
+                )
     return trend, dayparts, entity_cols, col_totals
 
 
@@ -742,6 +820,7 @@ async def _scan_separate_artist_shapes(
     entity_cols: dict[tuple[str, str], dict] = {}
     col_totals: dict[str, dict] = {}
     bucket_cache: dict[int, tuple[str, str] | None] = {}
+    straddling_buckets: set[int] = set()
     credit_cache: dict[str, tuple[set[str], set[str], set[str]]] = {}
     async with db.execute(
         f"""
@@ -763,22 +842,19 @@ async def _scan_separate_artist_shapes(
         params,
     ) as cursor:
         rows = await cursor.fetchall()
-    for row in rows:
-        if row[0] is None:
-            continue
-        epoch = int(row[0])
-        resolved = bucket_cache.get(epoch)
-        if epoch not in bucket_cache:
+
+    def _accumulate_sep_row(epoch_val: int, credits_json: str, client_k, plays: int, duration: int) -> None:
+        resolved = bucket_cache.get(epoch_val)
+        if epoch_val not in bucket_cache:
             try:
-                local = datetime.fromtimestamp(epoch, tz_obj)
+                local = datetime.fromtimestamp(epoch_val, tz_obj)
             except (OSError, OverflowError, ValueError):
-                bucket_cache[epoch] = None
-                continue
+                bucket_cache[epoch_val] = None
+                return
             resolved = (_bucket_for_day(local.date(), grain), _daypart(local.hour))
-            bucket_cache[epoch] = resolved
+            bucket_cache[epoch_val] = resolved
         if resolved is None:
-            continue
-        credits_json = row[1]
+            return
         cached_keys = credit_cache.get(credits_json)
         if cached_keys is None:
             entity_keys = {f"artist:{credit['name']}" for credit in json.loads(credits_json)}
@@ -788,9 +864,7 @@ async def _scan_separate_artist_shapes(
             cached_keys = (row_trend_keys, row_scatter_keys, row_matrix_keys)
             credit_cache[credits_json] = cached_keys
         bucket, daypart = resolved
-        client_key = str(row[2] or "")
-        plays = int(row[3] or 0)
-        duration = int(row[4] or 0)
+        client_key = str(client_k or "")
         row_trend_keys, row_scatter_keys, row_matrix_keys = cached_keys
         for trend_key in row_trend_keys:
             _add_aggregate(trend, (bucket, trend_key), plays, duration)
@@ -799,6 +873,41 @@ async def _scan_separate_artist_shapes(
         for entity_key in row_matrix_keys:
             _add_aggregate(entity_cols, (entity_key, client_key), plays, duration)
             _add_aggregate(col_totals, client_key, plays, duration)
+
+    for row in rows:
+        if row[0] is None:
+            continue
+        epoch = int(row[0])
+        if epoch in straddling_buckets:
+            continue
+        if epoch not in bucket_cache and bucket_straddles_offset_transition(
+            epoch, bucket_seconds, tz_obj
+        ):
+            straddling_buckets.add(epoch)
+            continue
+        _accumulate_sep_row(epoch, row[1], row[2], int(row[3] or 0), int(row[4] or 0))
+
+    for ep in sorted(straddling_buckets):
+        async with db.execute(
+            f"""
+            SELECT
+                played_at_epoch,
+                artist_credits(artist, artists, artist_id) AS credits_json,
+                COALESCE(NULLIF(client_name, ''), '') AS client_key,
+                1,
+                COALESCE(listen_duration_sec, 0)
+            FROM play_history
+            WHERE ({predicate})
+              AND ((artist IS NOT NULL AND artist != '') OR artists IS NOT NULL)
+              AND played_at_epoch >= ?
+              AND played_at_epoch < ?
+            """,
+            [*params, ep, ep + bucket_seconds],
+        ) as cursor:
+            for row in await cursor.fetchall():
+                _accumulate_sep_row(
+                    int(row[0]), row[1], row[2], int(row[3] or 0), int(row[4] or 0)
+                )
     return trend, dayparts, entity_cols, col_totals
 
 
@@ -897,7 +1006,8 @@ async def _scan_scatter_breadth(
             COALESCE(source_id, ?) || char(31) ||
             CASE
                 WHEN track_id IS NOT NULL AND track_id != '' THEN 'id:' || track_id
-                ELSE 'legacy:' || COALESCE(title, '') || char(31) || COALESCE(album, '')
+                ELSE 'legacy:' || COALESCE(title, '') || char(31)
+                     || COALESCE(artist, '') || char(31) || COALESCE(album, '')
             END
         ))
     """

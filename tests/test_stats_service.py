@@ -132,12 +132,12 @@ async def test_cache_failure_does_not_mark_successful_write_unhealthy(cache, ser
 
 
 @pytest.mark.asyncio
-async def test_record_attempt_does_not_invalidate_dashboard_cache(cache, service):
+async def test_record_attempt_invalidates_dashboard_cache(cache, service):
     writes = AsyncMock()
     stats_module.save_play_attempt = writes
     await service.record_attempt({"duration_sec": 5})
     assert writes.await_count == 1
-    assert cache.invalidations == 0
+    assert cache.invalidations == 1
 
 
 @pytest.mark.asyncio
