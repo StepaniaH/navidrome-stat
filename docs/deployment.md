@@ -11,7 +11,7 @@ Published multi-architecture (`linux/amd64`, `linux/arm64`) images are mirrored 
 - **Docker Hub**: `stepaniah/navidrome-statistic:latest`
 - **GitHub Container Registry (GHCR)**: `ghcr.io/stepaniah/navidrome-stat:latest`
 
-`latest` tracks stable releases. Pin a [release tag](https://github.com/StepaniaH/navidrome-stat/releases) (e.g. `:v0.10.0`) or image digest for reproducible upgrades. The container image ships with a built-in Docker `HEALTHCHECK` against `/health` and supports optional `PUID`/`PGID` privilege dropping when started as `root`.
+`latest` tracks stable releases. Pin a [release tag](https://github.com/StepaniaH/navidrome-stat/releases) (e.g. `:v0.10.1`) or image digest for reproducible upgrades. The container image ships with a built-in Docker `HEALTHCHECK` against `/health` and supports optional `PUID`/`PGID` privilege dropping when started as `root`.
 
 ## Requirements
 

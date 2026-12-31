@@ -42,8 +42,8 @@ body:
     id: version
     attributes:
       label: Navidrome Stat version or image tag
-      description: Check the dashboard footer or Settings > About (e.g. v0.10.0, latest, or image digest).
-      placeholder: "v0.10.0"
+      description: Check the dashboard footer or Settings > About (e.g. v0.10.1, latest, or image digest).
+      placeholder: "v0.10.1"
     validations:
       required: true
 

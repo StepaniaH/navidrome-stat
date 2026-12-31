@@ -4,6 +4,14 @@ All notable user-facing changes are documented in this file. The format follows 
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-31
+
+### Fixed
+
+- **Static asset cache revalidation across container upgrades**: HTML entry routes (`/`, `/history`, `/review`, `/settings`, `/docs`, `/redoc`) and `/static/*` assets (including on-demand ES module locale bundles) now emit `Cache-Control: no-cache` alongside `ETag` revalidation (`304 Not Modified`), preventing browsers and caching proxies from mixing pre-upgrade stylesheets, scripts, or locale catalogs with upgraded HTML.
+- **DOM translation fallback resilience**: When a cached or partial locale catalog lacks a newly added `data-i18n` or `data-i18n-attr` key, `translate()` now preserves non-empty authored HTML fallback copy instead of overwriting labels with raw dotted key identifiers.
+- **Upgrade cache troubleshooting documentation**: Added bilingual browser hard-refresh and reverse-proxy `/static/*` cache purge guidance to `docs/operations.md` and `docs/operations.zh-CN.md`.
+
 ## [0.10.0] - 2026-12-31
 
 ### Added
@@ -446,7 +454,8 @@ The retired tag pointed to the same source revision as `v0.5.0` and contained no
 
 - Initial tagged release of the polling statistics service with optional `STATS_API_TOKEN` authentication.
 
-[Unreleased]: https://github.com/StepaniaH/navidrome-stat/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/StepaniaH/navidrome-stat/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/StepaniaH/navidrome-stat/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/StepaniaH/navidrome-stat/compare/v0.9.6...v0.10.0
 [0.9.6]: https://github.com/StepaniaH/navidrome-stat/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/StepaniaH/navidrome-stat/compare/v0.9.4...v0.9.5

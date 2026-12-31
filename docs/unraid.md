@@ -59,7 +59,7 @@ The template leaves `NAVIDROME_*` fallback variables unset because saved UI conn
 2. Run Unraid's container update action to pull the newest image, preserving appdata and tokens.
 3. Sign in, check the version in the footer or **Settings > About**, and confirm collection resumes.
 
-To pin a specific release, set **Repository** to a tagged image such as `stepaniah/navidrome-statistic:v0.10.0`. For a rollback across schema migrations, stop the container and restore both the previous image tag and its pre-update backup.
+To pin a specific release, set **Repository** to a tagged image such as `stepaniah/navidrome-statistic:v0.10.1`. For a rollback across schema migrations, stop the container and restore both the previous image tag and its pre-update backup.
 
 ## Verify the installation
 

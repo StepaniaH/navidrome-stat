@@ -11,7 +11,7 @@
 - **Docker Hub**：`stepaniah/navidrome-statistic:latest`
 - **GitHub Container Registry (GHCR)**：`ghcr.io/stepaniah/navidrome-stat:latest`
 
-`latest` 跟随稳定版更新；如需固定版本，可使用具体[版本标签](https://github.com/StepaniaH/navidrome-stat/releases)（如 `:v0.10.0`）或镜像摘要。镜像内置基于 `/health` 的 Docker `HEALTHCHECK`，并在以 `root` 启动时支持可选的 `PUID`/`PGID` 权限对齐与降权。
+`latest` 跟随稳定版更新；如需固定版本，可使用具体[版本标签](https://github.com/StepaniaH/navidrome-stat/releases)（如 `:v0.10.1`）或镜像摘要。镜像内置基于 `/health` 的 Docker `HEALTHCHECK`，并在以 `root` 启动时支持可选的 `PUID`/`PGID` 权限对齐与降权。
 
 ## 前置条件
 

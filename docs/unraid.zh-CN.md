@@ -59,7 +59,7 @@
 2. 在 Unraid Docker 页面更新容器，保留原有 appdata 映射与令牌配置。
 3. 登录后在页脚或**设置 > 关于**核对版本，确认采集恢复正常。
 
-如需固定版本，可将 **Repository** 改为具体版本标签（如 `stepaniah/navidrome-statistic:v0.10.0`）。跨数据库结构迁移回滚时，请先停止容器，同时恢复旧镜像标签及更新前的备份。
+如需固定版本，可将 **Repository** 改为具体版本标签（如 `stepaniah/navidrome-statistic:v0.10.1`）。跨数据库结构迁移回滚时，请先停止容器，同时恢复旧镜像标签及更新前的备份。
 
 ## 验证安装
 
