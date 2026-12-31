@@ -18,6 +18,7 @@ The published container disables Uvicorn request access logs so dashboard filter
 | A saved connection does not collect playback | Open **Settings > Connections** and inspect the diagnostic category (authentication, TLS, timeout, network, or collector). Confirm the connection is enabled, then check `docker compose logs`. |
 | Login repeats or API requests return `401`/`403` | Enter the active administrator token, static viewer token, or managed viewer token. `403` on settings or out-of-scope server/user filters is expected for viewers. Behind HTTPS, set `SESSION_COOKIE_SECURE=true` (keep `false` on plain HTTP). Cross-site cookie mutations are rejected by CSRF `Origin`/`Sec-Fetch-Site` checks. |
 | SQLite cannot be opened or written | Confirm `DATABASE_URL` points inside the mounted `/data` volume and that the container user (`1000:1000` or your `PUID:PGID`) can write `/data`. |
+| Layout looks broken or raw translation keys (e.g. `dashboard.topTracks`) appear after an upgrade | Hard-refresh the browser (`Ctrl+F5` on Windows/Linux, `Cmd+Shift+R` on macOS) to reload cached `/static/*` stylesheets and scripts—clearing cookies is not required. If a CDN or reverse proxy (such as Cloudflare or Nginx Proxy Manager) caches static assets in front of the container, purge its `/static/*` cache after upgrading. |
 
 ## Update
 

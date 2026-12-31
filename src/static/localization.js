@@ -57,15 +57,28 @@ export function createI18n({
     );
     const listeners = new Set();
 
-    function t(key, values = {}) {
+    function resolveMessage(key) {
         const localizedMessage = messages[locale] && messages[locale][key];
+        if (localizedMessage !== undefined && localizedMessage !== null) {
+            return localizedMessage;
+        }
         const fallbackMessage = messages[fallback] && messages[fallback][key];
-        return interpolate(localizedMessage ?? fallbackMessage ?? key, values);
+        if (fallbackMessage !== undefined && fallbackMessage !== null) {
+            return fallbackMessage;
+        }
+        return undefined;
+    }
+
+    function t(key, values = {}) {
+        return interpolate(resolveMessage(key) ?? key, values);
     }
 
     function translateElement(element) {
         if (element.dataset.i18n) {
-            element.textContent = t(element.dataset.i18n);
+            const message = resolveMessage(element.dataset.i18n);
+            if (message !== undefined || !String(element.textContent || '').trim()) {
+                element.textContent = interpolate(message ?? element.dataset.i18n);
+            }
         }
         if (!element.dataset.i18nAttr) return;
 
@@ -74,7 +87,11 @@ export function createI18n({
             if (separator < 1) return;
             const attribute = definition.slice(0, separator).trim();
             const key = definition.slice(separator + 1).trim();
-            if (attribute && key) element.setAttribute(attribute, t(key));
+            if (!attribute || !key) return;
+            const message = resolveMessage(key);
+            if (message !== undefined || !element.getAttribute(attribute)) {
+                element.setAttribute(attribute, interpolate(message ?? key));
+            }
         });
     }
 

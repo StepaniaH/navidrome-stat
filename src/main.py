@@ -327,29 +327,60 @@ async def validation_error_handler(_request: Request, exc: ValueError):
     return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
+_REVALIDATE_CACHE_HEADERS = {"Cache-Control": "no-cache"}
+
+
+class _RevalidatingStaticFiles(StaticFiles):
+    """Require ETag revalidation so container upgrades never mix stale JS/CSS."""
+
+    def file_response(
+        self,
+        full_path,
+        stat_result,
+        scope,
+        status_code: int = 200,
+    ) -> Response:
+        response = super().file_response(
+            full_path,
+            stat_result,
+            scope,
+            status_code=status_code,
+        )
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
+
+
+def _revalidating_file_response(file_path: str) -> FileResponse:
+    return FileResponse(file_path, headers=_REVALIDATE_CACHE_HEADERS)
+
+
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 if os.path.exists(STATIC_DIR):
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    app.mount(
+        "/static",
+        _RevalidatingStaticFiles(directory=STATIC_DIR),
+        name="static",
+    )
 
 
 @app.get("/", include_in_schema=False)
 async def root():
     index_file = os.path.join(STATIC_DIR, "index.html")
     if os.path.exists(index_file):
-        return FileResponse(index_file)
+        return _revalidating_file_response(index_file)
     return {"message": "Dashboard not found"}
 
 
 @app.get("/history", include_in_schema=False)
 async def history_page():
-    return FileResponse(os.path.join(STATIC_DIR, "history.html"))
+    return _revalidating_file_response(os.path.join(STATIC_DIR, "history.html"))
 
 
 @app.get("/review", include_in_schema=False)
 async def review_page():
     review_file = os.path.join(STATIC_DIR, "review.html")
     if os.path.exists(review_file):
-        return FileResponse(review_file)
+        return _revalidating_file_response(review_file)
     raise HTTPException(status_code=404, detail="Review page not found")
 
 
@@ -357,7 +388,7 @@ async def review_page():
 async def settings_page():
     settings_file = os.path.join(STATIC_DIR, "settings.html")
     if os.path.exists(settings_file):
-        return FileResponse(settings_file)
+        return _revalidating_file_response(settings_file)
     raise HTTPException(status_code=404, detail="Settings page not found")
 
 
@@ -368,7 +399,7 @@ if OPENAPI_ENABLED:
     async def api_reference_page():
         docs_file = os.path.join(STATIC_DIR, "api-docs.html")
         if os.path.exists(docs_file):
-            return FileResponse(docs_file)
+            return _revalidating_file_response(docs_file)
         raise HTTPException(status_code=404, detail="API reference not found")
 
 

@@ -123,6 +123,77 @@ test("missing translations use English with interpolation and retain the selecte
   assert.equal(i18n.getLocale(), "ru");
 });
 
+test("DOM translation preserves authored HTML fallback copy when a stale catalog lacks a new key", () => {
+  function makeElement({ text = "", i18nKey = "", i18nAttr = "", attrs = {} } = {}) {
+    const attributes = new Map(Object.entries(attrs));
+    return {
+      nodeType: 1,
+      textContent: text,
+      dataset: {
+        ...(i18nKey ? { i18n: i18nKey } : {}),
+        ...(i18nAttr ? { i18nAttr } : {}),
+      },
+      getAttribute(name) {
+        return attributes.has(name) ? attributes.get(name) : null;
+      },
+      setAttribute(name, value) {
+        attributes.set(name, String(value));
+      },
+      querySelectorAll() {
+        return [];
+      },
+    };
+  }
+
+  const knownHeading = makeElement({
+    text: "Total Plays",
+    i18nKey: "dashboard.totalPlays",
+  });
+  const missingKeyWithFallback = makeElement({
+    text: "Catalog heard",
+    i18nKey: "summary.catalogHeard",
+    i18nAttr: "aria-label:review.title,title:review.title",
+    attrs: { "aria-label": "Listening Review" },
+  });
+  const missingKeyWithoutFallback = makeElement({
+    text: "",
+    i18nKey: "summary.emptyPlaceholder",
+  });
+
+  const root = {
+    nodeType: 1,
+    dataset: {},
+    querySelectorAll() {
+      return [knownHeading, missingKeyWithFallback, missingKeyWithoutFallback];
+    },
+  };
+
+  const previousDocument = globalThis.document;
+  globalThis.document = { documentElement: { lang: "en" } };
+  try {
+    const i18n = createI18n({
+      messages: {
+        en: { "dashboard.totalPlays": "Total Plays (EN)" },
+      },
+      initialLocale: "en",
+      fallbackLocale: "en",
+    });
+    i18n.translate(root);
+  } finally {
+    if (previousDocument === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = previousDocument;
+    }
+  }
+
+  assert.equal(knownHeading.textContent, "Total Plays (EN)");
+  assert.equal(missingKeyWithFallback.textContent, "Catalog heard");
+  assert.equal(missingKeyWithFallback.getAttribute("aria-label"), "Listening Review");
+  assert.equal(missingKeyWithFallback.getAttribute("title"), "review.title");
+  assert.equal(missingKeyWithoutFallback.textContent, "summary.emptyPlaceholder");
+});
+
 test("confirmation dialogs use real newlines instead of literal escaped \\n sequences across all locales", () => {
   const keys = [
     "privacy.retentionSaveConfirm",

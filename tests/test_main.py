@@ -259,3 +259,60 @@ async def test_api_now_playing_aggregates_runtime_trackers_and_excludes_paused(
         "Synthetic Track 1",
         "Synthetic Track 2",
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/",
+        "/history",
+        "/review",
+        "/settings",
+        "/docs",
+        "/redoc",
+        "/static/dashboard.css",
+        "/static/dashboard.js",
+        "/static/js/i18n/locales/en.js",
+        "/static/vendor/tailwind.css",
+    ],
+)
+async def test_html_and_static_assets_require_cache_revalidation(path):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        response = await ac.get(path)
+
+    assert response.status_code == 200
+    assert response.headers.get("cache-control") == "no-cache"
+    assert response.headers.get("etag")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "asset_path",
+    [
+        "/static/dashboard.css",
+        "/static/js/i18n/locales/en.js",
+    ],
+)
+async def test_static_assets_revalidate_etag_for_304_and_refresh_on_mismatch(asset_path):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        initial = await ac.get(asset_path, headers={"Accept-Encoding": "gzip"})
+        etag = initial.headers["etag"]
+
+        not_modified = await ac.get(
+            asset_path,
+            headers={"Accept-Encoding": "gzip", "If-None-Match": etag},
+        )
+        refreshed = await ac.get(
+            asset_path,
+            headers={"Accept-Encoding": "gzip", "If-None-Match": '"stale-pre-upgrade-etag"'},
+        )
+
+    assert initial.status_code == 200
+    assert initial.headers.get("cache-control") == "no-cache"
+    assert not_modified.status_code == 304
+    assert not_modified.content == b""
+    assert not_modified.headers.get("cache-control") == "no-cache"
+    assert refreshed.status_code == 200
+    assert refreshed.headers.get("cache-control") == "no-cache"
+    assert len(refreshed.content) > 0

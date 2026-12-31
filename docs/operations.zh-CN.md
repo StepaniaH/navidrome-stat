@@ -18,6 +18,7 @@ docker compose logs -f --tail=100 navidrome-stat
 | 已保存连接未采集播放记录 | 打开**设置 > 连接**查看诊断分类（认证、TLS、超时、网络或采集器），确认连接已启用，必要时再检查 `docker compose logs`。 |
 | 反复回到登录页或 API 返回 `401`/`403` | 核对管理员令牌、静态只读令牌或托管只读令牌；只读会话访问设置页或越界服务器/用户返回 `403` 属正常行为。通过 HTTPS 访问时请开启 `SESSION_COOKIE_SECURE=true`（纯 HTTP 保持 `false`）。跨站 Cookie 写请求会被 CSRF `Origin`/`Sec-Fetch-Site` 校验拦截。 |
 | SQLite 无法打开或写入 | 确认 `DATABASE_URL` 指向已挂载的 `/data` 卷，且容器运行身份（`1000:1000` 或自定义 `PUID:PGID`）对 `/data` 具备读写权限。 |
+| 升级后界面排版错乱或显示原始翻译键名（如 `dashboard.topTracks`） | 在浏览器执行强制刷新（Windows/Linux 按 `Ctrl+F5`，macOS 按 `Cmd+Shift+R`）重新加载缓存的 `/static/*` 样式与脚本，无需清除 Cookie。若容器前置了开启静态资源缓存的 CDN 或反向代理（如 Cloudflare、Nginx Proxy Manager），升级后请同步清理其 `/static/*` 缓存。 |
 
 ## 更新
 
