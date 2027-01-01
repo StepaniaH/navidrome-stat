@@ -441,8 +441,16 @@ async def test_biggest_month_listen_time_falls_back_to_counts_when_all_durations
 
 @pytest.mark.asyncio
 async def test_record_attempt_invalidates_completion_rate_and_new_year_play_refreshes_historical_review(
-    polish_db,
+    polish_db, monkeypatch
 ):
+    class Fixed2026DateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            base = datetime(2026, 4, 2, 12, 0, 0, tzinfo=timezone.utc)
+            return base.astimezone(tz) if tz is not None else base.replace(tzinfo=None)
+
+    monkeypatch.setattr(review_queries_module, "datetime", Fixed2026DateTime)
+
     await save_play_session(
         _play("2024-04-01T10:00:00+00:00", session_id="s-2024-p"),
         db_path=polish_db,
